@@ -21,6 +21,14 @@ let lenWave = 'sine';
 let inkWave = 'sine';
 let inkAmount = 0.3;
 let driftOn = false;
+let gravity = 1; // i→ii part-1 attractor pull strength
+let orbit = 0.8; // tangential / orbital component of the pull
+let chaos = 1; // turbulent force amplitude: breaks regular orbits into chaos
+let launch = 0.6; // random initial x,y speed scale
+let settle = 24; // threshold radius: elements within it count as part of a seed
+let pauseT = 0.08; // hold on the seed stage before the tree starts growing (t units)
+let growDur = 20; // seconds the tree-growth phase (part 2) takes
+let settleDur = 15; // seconds the attractor/settle phase (part 1) takes
 let hueA = 210, hueB = 20;
 let seq = null;
 let seqActive = false;
@@ -40,6 +48,9 @@ let fadeOld = [];
 let fadeNew = [];
 let fadeT = 0;
 let fadeActive = false;
+let tweenFrom = '';
+let tweenT = 0;
+let tweenActive = false;
 
 function mulberry32(a) {
   return function () {
@@ -263,21 +274,209 @@ function resample(arr, N) {
   return out;
 }
 
+// ---- i → ii : condense wrong-preset anomaly centres into seeds, then grow ----
+// part 1 (t 0→.5): the wrong-preset field condenses — its anomaly/ring centres
+// collapse into seed points and every animated effect is stripped (static lines).
+// part 2 (t .5→1): the seeds grow the ii-training tree outward to its saved form.
+function anomalySeeds(sd) {
+  const rng = mulberry32(sd);
+  const pts = [];
+  for (let i = 0; i < 5; i++) {
+    const x = rng() * W, y = rng() * H;
+    rng(); rng(); // s and w of the bump
+    pts.push([x, y]);
+  }
+  return pts;
+}
+
+const nearestSeed = (seeds, x, y) => {
+  let best = seeds[0], bd = 1e9;
+  for (const s of seeds) { const d = (s[0] - x) ** 2 + (s[1] - y) ** 2; if (d < bd) { bd = d; best = s; } }
+  return best;
+};
+
+// world→screen camera: rotate about the focus point, scale, then place focus at center
+const camPt = (p, s, focus, rot, center) => {
+  const dx = p[0] - focus[0], dy = p[1] - focus[1];
+  const ca = Math.cos(rot), sa = Math.sin(rot);
+  return [center[0] + (dx * ca - dy * sa) * s, center[1] + (dx * sa + dy * ca) * s];
+};
+
 function buildItoII(sd) {
+  const wrong = hatch(sd, HATCH_WRONG);
+  const N = wrong.length; // full density: match the wrong-preset display so there
+  const K = 240;          // is no thinning "jump" when the transition starts
+  const seeds = anomalySeeds(sd); // ringed anomaly centres; recomputed per seed/regen
+  const A = wrong;
+  const seedOf = A.map((p) => nearestSeed(seeds, (p.a[0] + p.b[0]) / 2, (p.a[1] + p.b[1]) / 2));
+  const half = A.map((p) => (p.b[0] - p.a[0]) / 2);
+  // part-1 physics: every element launches with a random x,y speed; the seeds act
+  // as gravity centres (softened inverse-square pull + tangential orbit + damping)
+  // so elements swing, orbit and eventually fall into the centres.
+  const rng = mulberry32(sd ^ 0x5f3759df);
+  const pos = [], vel = [], oSign = [], oScale = [], nPh = [];
+  for (let i = 0; i < N; i++) {
+    pos.push([(A[i].a[0] + A[i].b[0]) / 2, (A[i].a[1] + A[i].b[1]) / 2]);
+    const ang = rng() * Math.PI * 2, sp = launch * (2 + rng() * 8);
+    vel.push([Math.cos(ang) * sp, Math.sin(ang) * sp]);
+    // per-element chaos traits: mixed orbit direction/scale + noise phase, so the
+    // swarm never settles into uniform concentric circles
+    oSign.push(rng() < 0.5 ? -1 : 1);
+    oScale.push(0.5 + rng());
+    nPh.push(rng() * Math.PI * 2);
+  }
+  const traj = [];
+  for (let k = 0; k < K; k++) {
+    traj.push(pos.map((p) => [p[0], p[1]]));
+    // ramp the pull up over the phase: early = loose orbit, late = capture so
+    // everything falls into the centres by the end of part 1
+    const uS = k / K;
+    for (let i = 0; i < N; i++) {
+      const s = seedOf[i];
+      const dx = s[0] - pos[i][0], dy = s[1] - pos[i][1];
+      const r = Math.hypot(dx, dy) || 1;
+      if (r < settle) { pos[i] = [s[0], s[1]]; vel[i] = [0, 0]; continue; }
+      const G = ((gravity * 1400) / (r * 0.6 + 140)) * (0.4 + 1.8 * uS);
+      const ux = dx / r, uy = dy / r;
+      const orb = orbit * oScale[i] * oSign[i] * G * 0.6;
+      let ax = ux * G - uy * orb;
+      let ay = uy * G + ux * orb;
+      // turbulence: a smooth time-varying pseudo-noise FIELD (shared across
+      // neighbours, so streams stay coherent) breaks regular orbits into chaotic,
+      // non-repeating paths without scattering the swarm
+      const tx = Math.sin(pos[i][1] * 0.02 + k * 0.13) * Math.cos(pos[i][0] * 0.017 - k * 0.11);
+      const ty = Math.cos(pos[i][0] * 0.021 - k * 0.12) * Math.sin(pos[i][1] * 0.019 + k * 0.1);
+      ax += tx * chaos * G * 0.6;
+      ay += ty * chaos * G * 0.6;
+      vel[i][0] = (vel[i][0] + ax) * 0.95;
+      vel[i][1] = (vel[i][1] + ay) * 0.95;
+      pos[i][0] += vel[i][0];
+      pos[i][1] += vel[i][1];
+      // terminal convergence: in the last third, steadily suck everything into its
+      // centre so part 1 ends on the seeds (orbiting stays irregular before this)
+      if (uS > 0.7) { const c = ((uS - 0.7) / 0.3) * 0.25; pos[i][0] += (s[0] - pos[i][0]) * c; pos[i][1] += (s[1] - pos[i][1]) * c; }
+    }
+  }
+  // continuation (the seed hold): the same physics keeps running WITHOUT the snap,
+  // the pull ramps past 1 and a steady convergence holds, so the loose orbit rings
+  // keep tightening into tight, still-moving clusters while the camera zooms in.
+  // This replaces the old frozen endPos snapshot (which read as a static image of
+  // loose stragglers) and removes the rings→points→ball jump at the boundary.
+  const KP = 120;
+  for (let k2 = 0; k2 < KP; k2++) {
+    traj.push(pos.map((p) => [p[0], p[1]]));
+    const k = K + k2;
+    const uC = 1 + k2 / KP;
+    for (let i = 0; i < N; i++) {
+      const s = seedOf[i];
+      const dx = s[0] - pos[i][0], dy = s[1] - pos[i][1];
+      const r = Math.hypot(dx, dy) || 1;
+      const G = ((gravity * 1400) / (r * 0.6 + 140)) * (0.4 + 1.8 * Math.min(2.4, uC));
+      const ux = dx / r, uy = dy / r;
+      const orb = orbit * oScale[i] * oSign[i] * G * 0.6;
+      let ax = ux * G - uy * orb;
+      let ay = uy * G + ux * orb;
+      const tx = Math.sin(pos[i][1] * 0.02 + k * 0.13) * Math.cos(pos[i][0] * 0.017 - k * 0.11);
+      const ty = Math.cos(pos[i][0] * 0.021 - k * 0.12) * Math.sin(pos[i][1] * 0.019 + k * 0.1);
+      ax += tx * chaos * G * 0.6;
+      ay += ty * chaos * G * 0.6;
+      vel[i][0] = (vel[i][0] + ax) * 0.95;
+      vel[i][1] = (vel[i][1] + ay) * 0.95;
+      pos[i][0] += vel[i][0];
+      pos[i][1] += vel[i][1];
+      // steady convergence through the hold; orbit + turbulence leave a small
+      // residual radius so the seeds stay alive instead of freezing to a point
+      const c = 0.18 + 0.12 * (k2 / KP);
+      pos[i][0] += (s[0] - pos[i][0]) * c;
+      pos[i][1] += (s[1] - pos[i][1]) * c;
+    }
+  }
+  // phase-2 tree, anchored so its root sits on the first seed; it grows branch by
+  // branch while the camera zooms in on the seed then back out over the whole tree.
+  const fitted = fit3(treeFreeII(sd), CAM3, W, H, 60);
+  const root = fitted[0].a;
+  const seed0 = seeds[0];
+  const tree = fitted.map((p) => ({
+    a: [p.a[0] + seed0[0] - root[0], p.a[1] + seed0[1] - root[1]],
+    b: [p.b[0] + seed0[0] - root[0], p.b[1] + seed0[1] - root[1]],
+    dash: p.dash,
+  }));
+  let minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9;
+  tree.forEach((p) => { minx = Math.min(minx, p.a[0]); maxx = Math.max(maxx, p.a[0]); miny = Math.min(miny, p.a[1]); maxy = Math.max(maxy, p.a[1]); });
+  const bcx = (minx + maxx) / 2, bcy = (miny + maxy) / 2;
+  // camera: s0 zoomed into the seed, s1 fitting the whole anchored tree; o maps
+  // world→screen (screen = o + p*s), lerped between the two as the tree grows.
+  const s0 = 4;
+  const s1 = Math.min((W - 80) / (maxx - minx || 1), (H - 80) / (maxy - miny || 1));
+  const is0 = seedOf.map((s) => s === seeds[0]);
+  const rotV = 0.5; // interesting vantage angle held during the pause
   return {
-    src: resample(hatch(sd, HATCH_CLEAN), 1200),
-    tgt: resample(fit3(treeFreeII(sd), CAM3, W, H, 60), 1200),
+    A, seedOf, half, traj, seeds, tree, seed0, s0, s1, bcx, bcy, rotV, is0,
+    part1Len: K, holdFrom: K, holdLen: KP,
   };
 }
 
 function morphItoII(t) {
-  return itoII.src.map((s, i) => {
-    const g = itoII.tgt[i];
-    return {
-      a: [s.a[0] + (g.a[0] - s.a[0]) * t, s.a[1] + (g.a[1] - s.a[1]) * t],
-      b: [s.b[0] + (g.b[0] - s.b[0]) * t, s.b[1] + (g.b[1] - s.b[1]) * t],
-      dash: false,
-    };
+  const p1 = 0.5;
+  const growStart = Math.min(0.98, p1 + pauseT);
+  const { seed0, is0, tree, s0, s1, rotV } = itoII;
+  // part 1: the attractor condense (all five seed clusters visible)
+  if (t < p1) {
+    const u = t / p1;
+    const K = itoII.part1Len; // part 1 spans only the capture phase, not the hold
+    const f = u * (K - 1);
+    const i0 = Math.floor(f), i1 = Math.min(K - 1, i0 + 1), fr = f - i0;
+    return itoII.traj[i0].map((pt, idx) => {
+      const q = itoII.traj[i1][idx];
+      const x = pt[0] + (q[0] - pt[0]) * fr, y = pt[1] + (q[1] - pt[1]) * fr;
+      // keep a visible minimum size: fully collapsing to sub-pixel points made the
+      // settled seeds invisible at the part-1/pause boundary
+      const h = Math.max(1.6, itoII.half[idx] * Math.max(0.3, 1 - u));
+      return { a: [x - h, y - h], b: [x + h, y + h], dash: false };
+    });
+  }
+  // pause: zoom in on the first seed from an angled vantage while the other seeds'
+  // elements fade out. The hold plays the CONTINUATION frames of the same
+  // simulation, so the rings keep tightening into tight, still-moving clusters —
+  // the zoom lands on the living, almost-collapsed seeds, not a frozen snapshot.
+  if (t < growStart) {
+    const up = (t - p1) / (growStart - p1 || 1);
+    const s = 1 + (s0 - 1) * up;
+    const rot = rotV * up;
+    const f = up * (itoII.holdLen - 1);
+    const i0 = itoII.holdFrom + Math.floor(f);
+    const i1 = Math.min(itoII.holdFrom + itoII.holdLen - 1, i0 + 1);
+    const fr = f - Math.floor(f);
+    const F0 = itoII.traj[i0], F1 = itoII.traj[i1];
+    return F0.map((pt, i) => {
+      const q = F1[i];
+      const x = pt[0] + (q[0] - pt[0]) * fr, y = pt[1] + (q[1] - pt[1]) * fr;
+      const c = camPt([x, y], s, seed0, rot, [W / 2, H / 2]);
+      return { a: [c[0] - 2, c[1] - 2], b: [c[0] + 2, c[1] + 2], dash: false, alpha: is0[i] ? 1 : 1 - up };
+    });
+  }
+  // part 2: grow ONE branch at a time (depth-first: complete a branch, then the
+  // next). The camera stays level and keeps the growing subtree centred/framed,
+  // easing from the zoomed seed out to the whole tree.
+  const u = (t - growStart) / (1 - growStart);
+  const k = Math.max(1, Math.floor(u * tree.length));
+  const grown = tree.slice(0, k);
+  let gminx = 1e9, gmaxx = -1e9, gminy = 1e9, gmaxy = -1e9;
+  grown.forEach((p) => {
+    gminx = Math.min(gminx, p.a[0], p.b[0]); gmaxx = Math.max(gmaxx, p.a[0], p.b[0]);
+    gminy = Math.min(gminy, p.a[1], p.b[1]); gmaxy = Math.max(gmaxy, p.a[1], p.b[1]);
+  });
+  // ease from the zoomed seed toward the full-tree scale, but never exceed what
+  // fits the grown subtree so it stays framed as it grows
+  const bw = (gmaxx - gminx) || 1, bh = (gmaxy - gminy) || 1;
+  const fit = Math.min((W - 80) / bw, (H - 80) / bh);
+  const s = Math.min(s0 + (s1 - s0) * u, fit);
+  const cx = W / 2 - ((gminx + gmaxx) / 2 - seed0[0]) * s;
+  const cy = H / 2 - ((gminy + gmaxy) / 2 - seed0[1]) * s;
+  return grown.map((p) => {
+    const a = camPt(p.a, s, seed0, 0, [cx, cy]);
+    const b = camPt(p.b, s, seed0, 0, [cx, cy]);
+    return { a, b, dash: p.dash };
   });
 }
 
@@ -289,6 +488,26 @@ function morphTrack(t) {
       b: [s.b[0] + (g.b[0] - s.b[0]) * t, s.b[1] + (g.b[1] - s.b[1]) * t],
       dash: false,
     };
+  });
+}
+
+// per-element rotation tween between two same-lattice i-family fields: element i
+// rotates from its source orientation to its target orientation by eased e, keeping
+// its lattice position/length; ambient animation is layered on top by drawList.
+const easeInOut = (t) => t * t * (3 - 2 * t);
+function trackTweenList(e) {
+  const fe = MOVEMENTS[tweenFrom];
+  const A = fe && fe.build ? fe.build(seed) : [];
+  const B = MOVEMENTS[movement].build(seed);
+  if (!Array.isArray(A) || !Array.isArray(B) || !A.length || A.length !== B.length) return Array.isArray(B) ? B : [];
+  return B.map((p, i) => {
+    const a = A[i];
+    const rA = Math.atan2(a.b[1] - a.a[1], a.b[0] - a.a[0]);
+    const rB = Math.atan2(p.b[1] - p.a[1], p.b[0] - p.a[0]);
+    const r = rA + (rB - rA) * e;
+    const cx = (p.a[0] + p.b[0]) / 2, cy = (p.a[1] + p.b[1]) / 2;
+    const len = Math.hypot(p.b[0] - p.a[0], p.b[1] - p.a[1]);
+    return { a: [cx - Math.cos(r) * len / 2, cy - Math.sin(r) * len / 2], b: [cx + Math.cos(r) * len / 2, cy + Math.sin(r) * len / 2], dash: p.dash };
   });
 }
 
@@ -318,16 +537,25 @@ function lerpList(A, B, t) {
 // move to a target phase, animating through every intermediate phase in order.
 function navigate(target) {
   const m = MOVEMENTS[target];
-  const cur = MOVEMENTS[movement];
-  const from = ORDER.indexOf(movement);
+  const fromKey = movement; // captured BEFORE movement is reassigned: the tween
+  // source must be the field we are leaving, not the one we are entering
+  const cur = MOVEMENTS[fromKey];
+  const from = ORDER.indexOf(fromKey);
   const to = ORDER.indexOf(target);
   if (to < 0 || (from === to && !seqActive && !journeyActive)) return;
   movement = target;
   document.getElementById('movement').value = target;
   // NOTE: no loadAnim here — the user's animation effects (motion/tint/ink/...)
   // persist across navigation; only the field crossfades.
+  // every branch clears the other animation modes, or a stale tween/fade keeps
+  // draw() in the wrong branch and the canvas never reaches the new phase.
+  tweenActive = false;
+  fadeActive = false;
   if (m.morph) {
-    const src = m.morph === 'i-ii' ? 'i' : 'ii';
+    // the i→ii attractor starts from the wrong-preset field, so the pre-lerp
+    // target is i-wrong (not base i) — entering from wrong preset goes straight
+    // into the attractor without resetting the state.
+    const src = m.morph === 'i-ii' ? 'i-wrong' : 'ii';
     if (m.morph === 'i-ii') { itoII = m.build(seed); cur3 = null; }
     else { morphSegs = m.build(seed); morphNorm = prepMorph(morphSegs); cur3 = null; }
     const steps = [];
@@ -339,13 +567,14 @@ function navigate(target) {
     transPlaying = true;
     tParam = 0;
     trackAnim = false;
-  } else if (m.trackFrom) {
-    // crossfade: keep the outgoing field's ambient animation running and fade the
-    // new field in over it, instead of a position morph that resets it.
-    fadeOld = (cur.build && !cur.morph && !cur.stub) ? cur.build(seed) : staticPrims(movement);
-    fadeNew = m.build(seed);
-    fadeT = 0;
-    fadeActive = true;
+  } else if (HATCH_KEYS.has(fromKey) || m.trackFrom) {
+    // per-element rotation tween from the current field to the target (no
+    // crossfade overlay); the ambient animation keeps running throughout and each
+    // element settles into the target's state on its own. covers both directions
+    // of the i family so going back never falls into the thinning journey.
+    tweenFrom = fromKey;
+    tweenT = 0;
+    tweenActive = true;
     seqActive = false;
     journeyActive = false;
     trackAnim = false;
@@ -371,8 +600,13 @@ function ambientOn() {
 }
 
 function syncTransUI() {
+  const morph = !!MOVEMENTS[movement].morph;
+  // during a transition the effect rows are REPLACED by the transition params:
+  // hide the effect rows, show the transition row (speed lives in the top bar).
+  const fx = document.getElementById('fxrows');
+  if (fx) fx.style.display = morph ? 'none' : 'flex';
   const tr = document.getElementById('trans');
-  if (tr) tr.style.display = MOVEMENTS[movement].morph ? 'flex' : 'none';
+  if (tr) tr.style.display = morph ? 'flex' : 'none';
   const pb = document.getElementById('play');
   if (pb) pb.textContent = transPlaying ? 'pause' : 'play';
 }
@@ -395,6 +629,9 @@ const ENTRIES = [
 
 const ORDER = ENTRIES.map((e) => e.key);
 const MOVEMENTS = Object.fromEntries(ENTRIES.map((e) => [e.key, e]));
+// the i family shares one lattice, so any pair can be joined by the per-element
+// rotation tween (and backwards, without the resampling journey)
+const HATCH_KEYS = new Set(['i', 'i-expect', 'i-wrong']);
 
 function transitionList() {
   const m = MOVEMENTS[movement];
@@ -494,8 +731,17 @@ function setup() {
   document.getElementById('apply').onclick = () => regen(parseInt(document.getElementById('seed').value, 10) || 0);
   document.getElementById('save').onclick = saveSVG;
   document.getElementById('savejson').onclick = saveConfig;
+  document.getElementById('loadjson').onclick = () => document.getElementById('jsonfile').click();
+  document.getElementById('jsonfile').onchange = (e) => {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    const rd = new FileReader();
+    rd.onload = () => { try { applyConfig(JSON.parse(rd.result)); } catch (err) { /* bad file */ } };
+    rd.readAsText(f);
+    e.target.value = '';
+  };
   const syncAnim = () => { applyAnimFromDOM(); persist(); };
-  ['amode', 'tint', 'ink', 'iwave', 'iamt', 'len', 'lwave', 'lshape', 'lamt', 'aspeed', 'aamount', 'huea', 'hueb'].forEach((id) => {
+  ['amode', 'tint', 'ink', 'iwave', 'iamt', 'len', 'lwave', 'lshape', 'lamt', 'aspeed', 'aamount', 'huea', 'hueb', 'grav', 'orb', 'chao', 'lnch', 'setl', 'pause', 'gdur', 'sdur'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) { el.onchange = syncAnim; el.oninput = syncAnim; }
   });
@@ -555,6 +801,16 @@ function applyAnimFromDOM() {
   inkWave = document.getElementById('iwave').value;
   inkAmount = document.getElementById('iamt').value / 100;
   driftOn = document.getElementById('drift').checked;
+  gravity = document.getElementById('grav').value / 100;
+  orbit = document.getElementById('orb').value / 100;
+  chaos = document.getElementById('chao').value / 100;
+  launch = document.getElementById('lnch').value / 100;
+  settle = +document.getElementById('setl').value;
+  pauseT = document.getElementById('pause').value / 100;
+  growDur = +document.getElementById('gdur').value;
+  settleDur = +document.getElementById('sdur').value;
+  // live-tune the attractor: rebuild the simulated trajectory on param change
+  if (MOVEMENTS[movement] && MOVEMENTS[movement].morph === 'i-ii' && itoII && itoII.traj) itoII = buildItoII(seed);
   animSpeed = document.getElementById('aspeed').value / 100;
   animAmount = document.getElementById('aamount').value / 100;
   hueA = +document.getElementById('huea').value;
@@ -586,6 +842,16 @@ function currentConfig() {
       speed: +document.getElementById('aspeed').value,
       amount: +document.getElementById('aamount').value,
     },
+    trans: {
+      gravity: document.getElementById('grav').value / 100,
+      orbit: document.getElementById('orb').value / 100,
+      chaos: document.getElementById('chao').value / 100,
+      launch: document.getElementById('lnch').value / 100,
+      settle: +document.getElementById('setl').value,
+      pause: document.getElementById('pause').value / 100,
+      growDur: +document.getElementById('gdur').value,
+      settleDur: +document.getElementById('sdur').value,
+    },
     hue: { a: hueA, b: hueB },
   };
 }
@@ -602,6 +868,37 @@ function saveConfig() {
   a.download = 'residual-stream-config.json';
   a.click();
   URL.revokeObjectURL(a.href);
+}
+
+// apply a loaded config object (used by "load json")
+function applyConfig(c) {
+  if (c.movement && MOVEMENTS[c.movement]) movement = c.movement;
+  if (typeof c.seed === 'number') seed = c.seed;
+  if (c.anim) {
+    if (c.anim.mode) document.getElementById('amode').value = c.anim.mode;
+    if (c.anim.tint) document.getElementById('tint').value = c.anim.tint;
+    if (c.anim.ink) document.getElementById('ink').value = c.anim.ink;
+    if (c.anim.len) document.getElementById('len').value = c.anim.len;
+    if (typeof c.anim.speed === 'number') document.getElementById('aspeed').value = c.anim.speed;
+    if (typeof c.anim.amount === 'number') document.getElementById('aamount').value = c.anim.amount;
+  }
+  if (c.trans) {
+    document.getElementById('grav').value = c.trans.gravity * 100;
+    document.getElementById('orb').value = c.trans.orbit * 100;
+    document.getElementById('lnch').value = c.trans.launch * 100;
+    document.getElementById('setl').value = c.trans.settle;
+    document.getElementById('pause').value = c.trans.pause * 100;
+    document.getElementById('grow').value = c.trans.grow * 100;
+  }
+  if (c.hue) {
+    document.getElementById('huea').value = c.hue.a;
+    document.getElementById('hueb').value = c.hue.b;
+  }
+  document.getElementById('movement').value = movement;
+  applyAnimFromDOM();
+  regen(seed);
+  syncTransUI();
+  layout();
 }
 
 function restore() {
@@ -623,6 +920,16 @@ function restore() {
       document.getElementById('drift').checked = !!c.anim.drift;
       document.getElementById('aspeed').value = c.anim.speed;
       document.getElementById('aamount').value = c.anim.amount;
+    }
+    if (c.trans) {
+      document.getElementById('grav').value = c.trans.gravity * 100;
+      document.getElementById('orb').value = c.trans.orbit * 100;
+      document.getElementById('chao').value = c.trans.chaos * 100;
+      document.getElementById('lnch').value = c.trans.launch * 100;
+      document.getElementById('setl').value = c.trans.settle;
+      document.getElementById('pause').value = c.trans.pause * 100;
+      document.getElementById('gdur').value = c.trans.growDur;
+      document.getElementById('sdur').value = c.trans.settleDur;
     }
     if (c.hue) {
       document.getElementById('huea').value = c.hue.a;
@@ -698,6 +1005,7 @@ function ambient(p, i, t) {
 }
 
 function drawList(list, animate) {
+  if (!Array.isArray(list)) return;
   const t = millis() / 1000;
   stroke(0); strokeWeight(1);
   list.forEach((p, i) => {
@@ -706,7 +1014,9 @@ function drawList(list, animate) {
     drawingContext.setLineDash(q.dash ? [4, 6] : []);
     drawingContext.strokeStyle = q.color || '#000';
     drawingContext.lineWidth = q.width || 1;
+    drawingContext.globalAlpha = q.alpha != null ? q.alpha : 1;
     line(q.a[0], q.a[1], q.b[0], q.b[1]);
+    drawingContext.globalAlpha = 1;
   });
   drawingContext.setLineDash([]);
 }
@@ -721,6 +1031,21 @@ function draw() {
     fill(0); noStroke(); textAlign(CENTER, CENTER); textSize(12);
     text(`${m.label} — slot registered, not yet ported`, W / 2, H / 2);
     pop();
+    pop();
+    return;
+  }
+  if (tweenActive) {
+    // per-element rotation tween into the target field; ambient keeps running
+    drawList(trackTweenList(easeInOut(tweenT)), true);
+    tweenT = Math.min(1, tweenT + 0.01 * animSpeed);
+    if (tweenT >= 1) {
+      tweenActive = false;
+      // commit the target field: without this the first non-tween frame falls back
+      // to the stale pre-navigation `prims`, which read as a snap back to the
+      // pristine hatch right after the tween had shown the new state.
+      const mm = MOVEMENTS[movement];
+      if (!mm.morph && !mm.stub) prims = mm.build(seed);
+    }
     pop();
     return;
   }
@@ -742,7 +1067,16 @@ function draw() {
       seq.t += 0.03;
       if (seq.t >= 1) { seq.idx++; seq.t = 0; if (seq.idx >= seq.steps.length) { seqActive = false; seq = null; } }
     } else {
-      if (transPlaying) { tParam = Math.min(1, tParam + 0.01); if (tParam >= 1) { transPlaying = false; syncTransUI(); } }
+      // part 1 + pause run at the direct settle duration (seconds); part 2 growth
+      // follows the global speed slider scaled by the grow slider
+      if (transPlaying) {
+        const growStart = Math.min(0.98, 0.5 + pauseT);
+        const rate = tParam < growStart
+          ? 0.5 / (settleDur * 60)
+          : (1 - growStart) / (growDur * 60);
+        tParam = Math.min(1, tParam + rate);
+        if (tParam >= 1) { transPlaying = false; syncTransUI(); }
+      }
       const tIn = document.getElementById('t');
       if (tIn) tIn.value = Math.round(tParam * 100);
       if (tParam >= 1 && !transPlaying) { seqActive = false; seq = null; }

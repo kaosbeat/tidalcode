@@ -17,10 +17,14 @@
     <button id="apply">apply</button>
     <button id="save">save svg</button>
     <button id="savejson">save json</button>
+    <button id="loadjson">load json</button>
+    <input id="jsonfile" type="file" accept="application/json" style="display:none">
+    <label>speed <input id="aspeed" type="range" min="0" max="200" value="30"></label>
     <span id="seedout"></span>
   </div>
   <div id="canvas-host"></div>
   <div id="panel">
+    <div id="fxrows">
     <div class="row">
       <label>motion
         <select id="amode">
@@ -93,13 +97,36 @@
     </div>
     <div class="row">
       <label>drift <input id="drift" type="checkbox"></label>
-      <label>speed <input id="aspeed" type="range" min="0" max="200" value="30"></label>
       <label>amount <input id="aamount" type="range" min="0" max="100" value="30"></label>
     </div>
-    <div class="row" id="trans" style="display:none">
-      <label>t <input id="t" type="range" min="0" max="100" value="0"></label>
-      <button id="play">play</button>
-      <button id="cam">cam</button>
+    </div>
+    <div id="trans" style="display:none">
+      <div class="grp">
+        <span class="glabel">play</span>
+        <label>t <input id="t" type="range" min="0" max="100" value="0"></label>
+        <button id="play">play</button>
+        <button id="cam">cam</button>
+      </div>
+      <div class="grp">
+        <span class="glabel">attract · phase 1</span>
+        <label>gravity <input id="grav" type="range" min="20" max="300" value="120"></label>
+        <label>orbit <input id="orb" type="range" min="0" max="300" value="40"></label>
+        <label>chaos <input id="chao" type="range" min="0" max="200" value="100"></label>
+        <label>launch <input id="lnch" type="range" min="0" max="200" value="40"></label>
+      </div>
+      <div class="grp">
+        <span class="glabel">settle</span>
+        <label>threshold <input id="setl" type="range" min="0" max="120" value="24"></label>
+        <label>duration <input id="sdur" type="range" min="1" max="60" value="15"></label>
+      </div>
+      <div class="grp">
+        <span class="glabel">pause</span>
+        <label>hold <input id="pause" type="range" min="0" max="40" value="8"></label>
+      </div>
+      <div class="grp">
+        <span class="glabel">grow · phase 2</span>
+        <label>duration <input id="gdur" type="range" min="1" max="120" value="20"></label>
+      </div>
     </div>
   </div>
 </div>

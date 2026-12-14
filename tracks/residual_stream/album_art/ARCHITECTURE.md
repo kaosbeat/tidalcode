@@ -88,11 +88,15 @@ identical formula and seed, so the static figure and the live sketch match.
 - **Expose for reuse.** `window.AlignmentTree = { MOVEMENTS, ORDER, regen,
   saveSVG, … }` so other sketches can drive it.
 - Same primitive shape `{a,b,dash,dot}` and same 1000×800 space as the generator.
-- **Presentation.** The p5 canvas is a square window (1000×1000) with the 1000×800
-  art letterboxed inside (the hatch overscan covers the bars). Layout is
-  orientation-aware: portrait puts global controls top and animation/transition
-  controls bottom (horizontal); landscape puts global controls left and the rest
-  right (vertical columns).
+- **Presentation.** The p5 canvas is a square window; the whole control column is
+  pinned to exactly the canvas width (`layout()`), so no control row is ever wider
+  than the drawing. Controls split by scope: the **top bar (`#ui`) is global** and
+  always present (prev/next, movement, regen, seed, save); the **bottom panel
+  (`#panel`) is contextual / local** — one row per effect (motion, tint, ink,
+  length, drift/speed/amount) plus a transition row (t, play, camera) that appears
+  only while a transition is active. During a transition the effect rows are
+  disabled (effects are not selectable) and the camera settings live in the bottom
+  row.
 
 ### 3.3 shared helpers (re-implement identically in both files)
 - `mulberry32(seed)` — the RNG.
@@ -136,12 +140,35 @@ contracted extent iv→v→vi.
   animation speed slider): **base i** = uniform rotation (pristine field);
   **expect experiment** = gradual noise-field rotation (superpatterns emerge);
   **wrong preset** = expect + a resonant filter (ringing + clipping + aliasing)
-  = more chaotic.
+  = more chaotic. Track navigation between any two of these — in both directions —
+  is a per-element rotation tween from the field you are *leaving*; on completion
+  the target field is committed to `prims`, so the view never snaps back to a stale
+  frame. `navigate()` clears the tween / fade / journey / seq flags on every branch,
+  so a stale mode can never keep `draw()` in the wrong branch (which previously left
+  the canvas blank when entering a morph mid-tween).
 - **ii · training** — free-direction stochastic tangle (organic, unaligned).
 - **iii · alignment** — orthogonal stochastic 3D tree, perspective camera; one
   primary removed (dashed gap), one skewed out of line. Locked variant:
   `yaw .2 · pitch .15 · skew .4 · skewP 2 · gapP 1`, seed 7.
-- **i→ii** — hatch resampled into the tangle (scrub + play).
+- **i→ii** — two-part attractor→grow transition (scrub + play, camera at bottom).
+  The ringed anomaly centres (seeds) are computed per seed, so they move on regen.
+  **part 1** a particle simulation: every element launches with a random x,y speed
+  and the seeds act as gravity centres (softened pull + tangential orbit + damping,
+  with a late gravity ramp), so elements swing, orbit and fall into the centres.
+  The transition row exposes `gravity`, `orbit`, `launch`, `threshold` (distance at
+  which an element counts as part of a seed), `pause` (hold on the seed stage
+  before growth) and `grow` (tree-growth rate). At the seed stage no element is
+  free-flying — a chaotic multielement cluster on the seeds. The **pause** is not a
+  frozen snapshot: it plays the *continuation* frames of the same simulation (pull
+  ramping past 1 with a steady convergence and no snap), so the residual orbit rings
+  keep tightening into tight, still-moving clusters. **pause** the camera zooms in
+  on the first seed from an angled vantage — landing on those living,
+  almost-collapsed seeds — while the other seeds' elements fade out of the scene. **part 2** the tree then grows **one branch at a time**
+  (depth-first: complete a branch, then the next) at `grow` × global speed, the
+  camera staying level and keeping the growing subtree framed as it eases out to
+  the whole tree. During the transition the effect rows are hidden and replaced by
+  these parameters; the global speed slider lives in the top bar. All transition
+  params persist in localStorage and export/import via save json / load json.
 - **ii→iii** — one topology, flat-2D ↔ 3D-aligned embeddings (scrub + play).
   End frame is deliberately un-dashed; iii is that geometry *plus* the dashes.
 - **iv · v · vi** — registered slots in p5 (`ORDER`), not yet ported.
