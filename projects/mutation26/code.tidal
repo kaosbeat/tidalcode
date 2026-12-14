@@ -30,7 +30,7 @@ d4 $ slow 8  $ n "a ~ <c d> [<~ a>,<e c>]"
     # octave "[4,6]"
     # s "op1"
     # amp 0.7
-
+    # midichan 3
 
 m2 $ slow 7 
     $ ccn "12*128"

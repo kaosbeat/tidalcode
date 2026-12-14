@@ -6,10 +6,41 @@ setcps 0.6
 d1 $ s "<kick:3 [kick:3 kick:2 ~ ~ ~ ~ hardkick ~  ]> kick!3"
 
 
-d2 $ s "[snare ~]!4"
+d2 $ s "[~ snare:4 ]!2"
 
 
-d1 $slow 4 $ s "[kick ] * 4"
+
+d3 $ chop 8 $ n  "2*8" |> (irand 32)
+  # s "amencutup"
+
+setcps(106/60/4)
+
+d1 $slow 1 $ s "[kick ] * 4"
+
+
+d1 $ echo 4 (1/8) 0.9 $ n "<2>(5,8)"
+  # s "kick"
+  # room 0.8
+
+
+d4 $ slow 1 $ n "[c,f] a [b,e] d"
+  # s "op1"
+  # legato 1
+  # amp 0.6
+  # midichan "3"
+
+
+d4  silence
+
+
+
+d8 silence
+
+d8 $ slow 2 $ ccn "<13 12>*128"
+  # ccv (slow 4 (range 0 127 sine) )
+  # s "op1"
+  # midichan 3
+
 
 
 

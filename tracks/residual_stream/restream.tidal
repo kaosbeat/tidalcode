@@ -1,0 +1,82 @@
+-- ================================================================
+--  RESIDUAL STREAM — TidalCycles patterns
+--  one pattern per track. run the .scd file first.
+-- ================================================================
+
+-- 1 · expect experiment · 72 bpm
+setcps (72 / 60 / 4)
+d1 $ n "0 ~ 4 ~ 6 ~ 8 ~ 10 ~ 12 ~" # s "mark" # amp "0.5" # send "0.4" # decay "0.15"
+
+-- 2 · wrong preset · 68 bpm
+setcps (68 / 60 / 4)
+d1 $ n "0 3 5 7 8 10 12 15" # s "preset" # amp "0.4" # send "0.3" # detune "1.2"
+
+-- 3 · exhibiting intelligence · 84 bpm
+setcps (84 / 60 / 4)
+d1 $ stack [
+  n "0 ~ ~ ~ 4 ~ ~ ~" # s "intelligence" # amp "0.4" # send "0.3",
+  n "~ ~ 7 ~ ~ ~ 11 ~" # s "intelligence" # amp "0.3" # send "0.3" # pan "0.3"
+]
+
+-- 4 · polysemanticity · 96 bpm
+setcps (96 / 60 / 4)
+d1 $ n "0 1 2 3 4 5 6 7" # s "grating" # amp "0.35" # send "0.4" # beat "4.2"
+
+-- 5 · misaligned abliteration · 60 bpm
+setcps (60 / 60 / 4)
+d1 $ n "0 ~ ~ ~ 5 ~ ~ ~ 8 ~ ~ ~ 12 ~ ~ ~" # s "abliterate" # amp "0.4" # send "0.5" # notch "900" # q "10"
+
+-- 6 · ungrokking sleeper agent · 76 bpm
+setcps (76 / 60 / 4)
+d1 $ n "0 ~ ~ ~ ~ ~ ~ ~ 12 ~ ~ ~ ~ ~ ~ ~" # s "sleeper" # amp "0.4" # send "0.4" # trigger "1"
+
+-- 7 · vectorial confabulation · 88 bpm
+setcps (88 / 60 / 4)
+d1 $ n "0 2 4 6 8 10 12 14" # s "confabulate" # amp "0.35" # send "0.3" # drift "0.4"
+
+-- 8 · model collapse · 64 bpm
+setcps (64 / 60 / 4)
+d1 $ n "0 ~ 4 ~ 7 ~ 10 ~" # s "collapse" # amp "0.4" # send "0.4" # cutoff "5000"
+
+-- 9 · synaptic tagging · 78 bpm
+setcps (78 / 60 / 4)
+d1 $ n "0 0.5 1 ~ 2 2.5 3 ~ 4 ~ 5 ~" # s "tagging" # amp "0.35" # send "0.4" # window "0.35"
+
+-- 10 · neuronal avalanche · 104 bpm
+setcps (104 / 60 / 4)
+d1 $ n "0 ~ ~ 3 ~ ~ 6 ~ ~ 9 ~ ~ 12 ~ ~ ~" # s "avalanche" # amp "0.3" # send "0.5" # branches "5" # decay "0.92"
+
+-- 11 · criticality engram · 58 bpm
+setcps (58 / 60 / 4)
+d1 $ n "0" # s "engram" # amp "0.4" # send "0.6" # buf "1"
+
+-- 12 · model soup · 70 bpm
+setcps (70 / 60 / 4)
+d1 $ n "0 4 7 11 12 16 19" # s "soup" # amp "0.3" # send "0.4" # voices "8"
+
+-- 13 · orphaned checkpoint · 54 bpm
+setcps (54 / 60 / 4)
+d1 $ n "0" # s "checkpoint" # amp "0.35" # send "0.5" # rate "0.3"
+
+-- 14 · global ignition · 112 bpm
+setcps (112 / 60 / 4)
+d1 $ n "0 0 0 3 0 0 5 0 7 0 0 10 0 0 12 0" # s "ignition" # amp "0.35" # send "0.5"
+
+-- 15 · maximum entropy · 90 bpm
+setcps (90 / 60 / 4)
+d1 $ s "entropy" # amp "0.2" # send "0.3"
+
+-- 16 · apophasis · 50 bpm
+setcps (50 / 60 / 4)
+d1 $ n "0 ~ ~ 4 ~ ~ 7 ~ ~ 11 ~ ~ 14 ~ ~ ~" # s "apophasis" # amp "0.4" # send "0.5"
+
+-- 17 · omega point · 62 bpm
+setcps (62 / 60 / 4)
+d1 $ n "0" # s "omega" # amp "0.4" # send "0.6" # target "55"
+
+-- 18 · expect experiment (reprise) · 72 bpm
+setcps (72 / 60 / 4)
+d1 $ stack [
+  n "0 ~ 4 ~ 6 ~ 8 ~ 10 ~ 12 ~" # s "mark" # amp "0.4" # send "0.5" # decay "0.2",
+  s "stream" # amp "0.3"
+]

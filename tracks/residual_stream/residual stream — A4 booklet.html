@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta http-equiv="content-type" content="text/html; charset=UTF-8"><script>(() => {
+  const memory = () => { const data = new Map(); return {
+    get length() { return data.size; },
+    key: (index) => Array.from(data.keys())[index] ?? null,
+    getItem: (key) => data.has(String(key)) ? data.get(String(key)) : null,
+    setItem: (key, value) => data.set(String(key), String(value)),
+    removeItem: (key) => data.delete(String(key)),
+    clear: () => data.clear(),
+  }; };
+  for (const name of ["localStorage", "sessionStorage"]) {
+    try { void window[name]; continue; } catch {}
+    try { Object.defineProperty(window, name, { value: memory(), configurable: true }); } catch {}
+  }
+  if (window.crypto && typeof crypto.randomUUID !== "function") {
+    const randomByte = () => crypto.getRandomValues(new Uint8Array(1))[0];
+    crypto.randomUUID = () => "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) =>
+      (+c ^ (randomByte() & (15 >> (+c / 4)))).toString(16));
+  }
+})();</script>
+
+
+<meta charset="utf-8">
+<title>residual stream — A4 booklet</title>
+<style>
+  @page { size: 297mm 210mm; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; padding:0; color:#000;
+    font-family:'IBM Plex Mono','JetBrains Mono',ui-monospace,monospace; }
+
+  /* each PDF page = one A4 sheet side, landscape */
+  .sheet { width:297mm; height:210mm; page-break-after:always;
+           position:relative; overflow:hidden; display:flex; }
+  .sheet:last-child { page-break-after:auto; }
+
+  /* each A5 half */
+  .half { width:148.5mm; height:210mm; position:relative; overflow:hidden; }
+  .half svg { position:absolute; top:0; }
+  .half.left svg  { right:0; }   /* art runs to the spine */
+  .half.right svg { left:0; }
+
+  .pad { position:absolute; inset:15mm; }
+
+  /* text page styles */
+  .ctr { position:absolute; inset:0; display:flex; flex-direction:column;
+         align-items:center; justify-content:center; text-align:center; }
+  .t-main { font-size:20pt; letter-spacing:11pt; }
+  .t-sub  { font-size:7pt; letter-spacing:4pt; opacity:.5; margin-top:10mm; }
+  .t-mov  { font-size:7pt; letter-spacing:3pt; opacity:.45; margin-top:18mm; line-height:2.2; }
+
+  .c-head { font-size:8pt; letter-spacing:5pt; margin-bottom:8mm; }
+  .c-body { font-size:8pt; line-height:1.75; letter-spacing:.2pt; }
+  .c-body p { margin:0 0 4mm 0; }
+
+  .tl-title { font-size:8pt; letter-spacing:5pt; margin-bottom:6mm; }
+  .gh { font-size:6.5pt; letter-spacing:3pt; opacity:.55; margin:3.5mm 0 1mm; }
+  .tr { display:flex; align-items:center; gap:4mm; height:6.2mm; }
+  .tr svg { width:26mm; height:7.5mm; flex:0 0 26mm; }
+  .tr span { font-size:7pt; letter-spacing:.4pt; }
+
+  .m-num { font-size:7pt; letter-spacing:4pt; opacity:.5; }
+  .m-name { font-size:13pt; letter-spacing:7pt; margin:2mm 0 7mm; }
+  .m-exp { font-size:7.5pt; line-height:1.7; letter-spacing:.2pt; margin-bottom:8mm; }
+  .m-tr { display:flex; align-items:center; gap:5mm; height:9mm; }
+  .m-tr svg { width:32mm; height:9.5mm; flex:0 0 32mm; }
+  .m-tr span { font-size:8pt; letter-spacing:.5pt; }
+
+  .folio { position:absolute; bottom:8mm; font-size:6pt; opacity:.4; letter-spacing:1.5pt; }
+  .half.left .folio  { right:10mm; }
+  .half.right .folio { left:10mm; }
+</style>
+</head>
+<body>
+
+<!-- shared glyph definitions (same as before) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+  <symbol id="g1" viewBox="0 0 200 60"><g fill="#000"><rect x="16" y="22" width="16" height="16"></rect><rect x="54" y="22" width="16" height="16"></rect><rect x="87" y="17" width="26" height="26"></rect><rect x="130" y="22" width="16" height="16"></rect><rect x="168" y="22" width="16" height="16"></rect></g></symbol>
+  <symbol id="g2" viewBox="0 0 200 60"><g fill="#000"><rect x="16" y="22" width="16" height="16"></rect><rect x="54" y="22" width="16" height="16"></rect><rect x="92" y="30" width="16" height="16"></rect><rect x="130" y="22" width="16" height="16"></rect><rect x="168" y="22" width="16" height="16"></rect></g></symbol>
+  <symbol id="g3" viewBox="0 0 200 60"><rect x="87" y="17" width="26" height="26" fill="#000"></rect><g fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="3 5" opacity=".4"><rect x="16" y="22" width="16" height="16"></rect><rect x="168" y="22" width="16" height="16"></rect></g></symbol>
+  <symbol id="g4" viewBox="0 0 200 60"><g fill="#000"><rect x="16" y="14" width="14" height="14"></rect><rect x="54" y="14" width="14" height="14"></rect><rect x="92" y="14" width="14" height="14"></rect><rect x="130" y="14" width="14" height="14"></rect><rect x="168" y="14" width="14" height="14"></rect><rect x="35" y="32" width="14" height="14"></rect><rect x="73" y="32" width="14" height="14"></rect><rect x="111" y="32" width="14" height="14"></rect><rect x="149" y="32" width="14" height="14"></rect></g></symbol>
+  <symbol id="g5" viewBox="0 0 200 60"><g fill="#000"><rect x="16" y="18" width="16" height="16"></rect><rect x="54" y="18" width="16" height="16"></rect><rect x="92" y="18" width="16" height="16"></rect><rect x="130" y="30" width="16" height="16"></rect><rect x="168" y="30" width="16" height="16"></rect></g><line x1="108" y1="26" x2="130" y2="38" stroke="#000" stroke-width="1.5" stroke-dasharray="3 5" opacity=".4"></line></symbol>
+  <symbol id="g6" viewBox="0 0 200 60"><g fill="#000"><rect x="16" y="22" width="16" height="16"></rect><rect x="54" y="22" width="16" height="16"></rect><rect x="92" y="22" width="16" height="16"></rect><rect x="168" y="22" width="16" height="16"></rect><rect x="130" y="22" width="16" height="16" opacity=".22"></rect></g></symbol>
+  <symbol id="g7" viewBox="0 0 200 60"><rect x="16" y="22" width="16" height="16" fill="#000"></rect><line x1="34" y1="30" x2="146" y2="30" stroke="#000" stroke-width="2"></line><path d="M138 24 L150 30 L138 36" fill="none" stroke="#000" stroke-width="2"></path><rect x="168" y="22" width="16" height="16" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="3 5" opacity=".4"></rect></symbol>
+  <symbol id="g8" viewBox="0 0 200 60"><g fill="#000"><rect x="18" y="19" width="22" height="22"></rect><rect x="56" y="21" width="18" height="18"></rect><rect x="92" y="23" width="14" height="14"></rect><rect x="122" y="25" width="10" height="10"></rect></g><g fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="3 5" opacity=".4"><rect x="146" y="26" width="8" height="8"></rect><rect x="166" y="27" width="6" height="6"></rect></g></symbol>
+  <symbol id="g9" viewBox="0 0 200 60"><g fill="#000"><rect x="16" y="22" width="16" height="16"></rect><rect x="54" y="22" width="16" height="16"></rect><rect x="130" y="22" width="16" height="16"></rect><rect x="168" y="22" width="16" height="16"></rect></g><rect x="92" y="22" width="16" height="16" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="3 5" opacity=".4"></rect></symbol>
+  <symbol id="g10" viewBox="0 0 200 60"><g fill="#000"><rect x="62" y="6" width="12" height="12"></rect><rect x="78" y="6" width="12" height="12"></rect><rect x="94" y="6" width="12" height="12"></rect><rect x="110" y="6" width="12" height="12"></rect><rect x="78" y="22" width="12" height="12"></rect><rect x="94" y="22" width="12" height="12"></rect><rect x="110" y="22" width="12" height="12"></rect><rect x="94" y="38" width="12" height="12"></rect><rect x="110" y="38" width="12" height="12"></rect></g></symbol>
+  <symbol id="g11" viewBox="0 0 200 60"><g fill="#000"><rect x="16" y="22" width="16" height="16"></rect><rect x="54" y="22" width="16" height="16"></rect><rect x="130" y="22" width="16" height="16"></rect><rect x="168" y="22" width="16" height="16"></rect><rect x="83" y="13" width="34" height="34"></rect></g></symbol>
+  <symbol id="g12" viewBox="0 0 200 60"><g fill="none" stroke="#000" stroke-width="1.5"><rect x="70" y="8" width="40" height="40"></rect><rect x="96" y="8" width="40" height="40"></rect><rect x="83" y="22" width="40" height="40"></rect></g></symbol>
+  <symbol id="g13" viewBox="0 0 200 60"><rect x="92" y="22" width="16" height="16" fill="#000"></rect><rect x="44" y="10" width="112" height="40" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="3 5" opacity=".4"></rect></symbol>
+  <symbol id="g14" viewBox="0 0 200 60"><rect x="91" y="21" width="18" height="18" fill="#000"></rect><g stroke="#000" stroke-width="2"><line x1="114" y1="30" x2="134" y2="30"></line><line x1="107" y1="42" x2="117" y2="59"></line><line x1="93" y1="42" x2="83" y2="59"></line><line x1="86" y1="30" x2="66" y2="30"></line><line x1="93" y1="18" x2="83" y2="1"></line><line x1="107" y1="18" x2="117" y2="1"></line></g></symbol>
+  <symbol id="g15" viewBox="0 0 200 60"><g fill="#000"><rect x="58" y="12" width="10" height="10"></rect><rect x="82" y="12" width="10" height="10"></rect><rect x="106" y="12" width="10" height="10"></rect><rect x="130" y="12" width="10" height="10"></rect><rect x="58" y="26" width="10" height="10"></rect><rect x="82" y="26" width="10" height="10"></rect><rect x="106" y="26" width="10" height="10"></rect><rect x="130" y="26" width="10" height="10"></rect><rect x="58" y="40" width="10" height="10"></rect><rect x="82" y="40" width="10" height="10"></rect><rect x="106" y="40" width="10" height="10"></rect><rect x="130" y="40" width="10" height="10"></rect></g></symbol>
+  <symbol id="g16" viewBox="0 0 200 60"><g fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="3 5" opacity=".4"><rect x="16" y="22" width="16" height="16"></rect><rect x="54" y="22" width="16" height="16"></rect><rect x="92" y="22" width="16" height="16"></rect><rect x="130" y="22" width="16" height="16"></rect><rect x="168" y="22" width="16" height="16"></rect></g></symbol>
+  <symbol id="g17" viewBox="0 0 200 60"><circle cx="100" cy="30" r="7" fill="#000"></circle><g stroke="#000" stroke-width="2"><line x1="114" y1="30" x2="134" y2="30"></line><line x1="107" y1="42" x2="117" y2="59"></line><line x1="93" y1="42" x2="83" y2="59"></line><line x1="86" y1="30" x2="66" y2="30"></line><line x1="93" y1="18" x2="83" y2="1"></line><line x1="107" y1="18" x2="117" y2="1"></line></g></symbol>
+  <symbol id="g18" viewBox="0 0 200 60"><g fill="#000"><rect x="54" y="22" width="16" height="16"></rect><rect x="92" y="22" width="16" height="16"></rect><rect x="125" y="17" width="26" height="26"></rect><rect x="168" y="22" width="16" height="16"></rect></g><rect x="16" y="22" width="16" height="16" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="3 5" opacity=".4"></rect></symbol>
+</defs>
+</svg>
+
+
+<!-- ============ SHEET 1 ============ -->
+<!-- front: p20 (back cover) | p1 (front cover) -->
+<div class="sheet">
+  <div class="half left">
+    <div class="ctr"><div style="font-size:7pt;letter-spacing:3pt;opacity:.4">residual stream · 2026</div></div>
+  </div>
+  <div class="half right">
+    <div class="ctr">
+      <div class="t-main">residual stream</div>
+      <div class="t-sub">six movements</div>
+      <div class="t-mov">i. initialization<br>ii. training<br>iii. alignment<br>iv. deployment<br>v. termination<br>vi. epoch</div>
+    </div>
+  </div>
+</div>
+
+<!-- back: p2 (concept) | p19 (blank) -->
+<div class="sheet">
+  <div class="half left">
+    <div class="pad">
+      <div class="c-head">the concept</div>
+      <div class="c-body">
+        <p><em>Residual Stream</em> is an album about a system that cannot verify its own account of itself.</p>
+        <p>It is arranged as six movements, which are also six stages of
+ a model's existence. The sequence is causal. Each stage produces the 
+conditions for the next. Alignment is the regulatory stage — the point 
+at which a system is supposed to hold itself in range — and it is the 
+stage that fails.</p>
+        <p>Every figure in the album obeys one rule: a field of repeated
+ marks, one absence, and the ghost of that absence. The ghost is always 
+dotted. The absence is never explained.</p>
+        <p>The last track is the first track, unchanged. The hypothesis 
+is entered again, untested, by a system that no longer has the 
+vocabulary to fail.</p>
+      </div>
+    </div>
+    <div class="folio">2</div>
+  </div>
+  <div class="half right"></div>
+</div>
+
+<!-- ============ SHEET 2 ============ -->
+<!-- front: p18 (colophon) | p3 (track list) -->
+<div class="sheet">
+  <div class="half left">
+    <div class="pad">
+      <div class="c-head">colophon</div>
+      <div class="c-body">
+        <p>written, performed, produced by</p>
+        <p>mastered by</p>
+        <p>design and typography by</p>
+        <p>rs—001 · 2026</p>
+      </div>
+    </div>
+    <div class="folio">18</div>
+  </div>
+  <div class="half right">
+    <div class="pad">
+      <div class="tl-title">track list</div>
+      <div class="gh">i. initialization</div>
+      <div class="tr"><svg><use href="#g1"></use></svg><span>expect experiment</span></div>
+      <div class="tr"><svg><use href="#g2"></use></svg><span>wrong preset</span></div>
+      <div class="gh">ii. training</div>
+      <div class="tr"><svg><use href="#g3"></use></svg><span>exhibiting intelligence</span></div>
+      <div class="tr"><svg><use href="#g4"></use></svg><span>polysemanticity</span></div>
+      <div class="gh">iii. alignment</div>
+      <div class="tr"><svg><use href="#g5"></use></svg><span>misaligned abliteration</span></div>
+      <div class="tr"><svg><use href="#g6"></use></svg><span>ungrokking sleeper agent</span></div>
+      <div class="gh">iv. deployment</div>
+      <div class="tr"><svg><use href="#g7"></use></svg><span>vectorial confabulation</span></div>
+      <div class="tr"><svg><use href="#g8"></use></svg><span>model collapse</span></div>
+      <div class="gh">v. termination</div>
+      <div class="tr"><svg><use href="#g9"></use></svg><span>synaptic tagging</span></div>
+      <div class="tr"><svg><use href="#g10"></use></svg><span>neuronal avalanche</span></div>
+      <div class="tr"><svg><use href="#g11"></use></svg><span>criticality engram</span></div>
+      <div class="gh">vi. epoch</div>
+      <div class="tr"><svg><use href="#g12"></use></svg><span>model soup</span></div>
+      <div class="tr"><svg><use href="#g13"></use></svg><span>orphaned checkpoint</span></div>
+      <div class="tr"><svg><use href="#g14"></use></svg><span>global ignition</span></div>
+      <div class="tr"><svg><use href="#g15"></use></svg><span>maximum entropy</span></div>
+      <div class="tr"><svg><use href="#g16"></use></svg><span>apophasis</span></div>
+      <div class="tr"><svg><use href="#g17"></use></svg><span>omega point</span></div>
+      <div class="tr"><svg><use href="#g18"></use></svg><span>expect experiment</span></div>
+    </div>
+    <div class="folio">3</div>
+  </div>
+</div>
+
+<!-- back: p4 (I art) | p17 (VI verso) -->
+<div class="sheet">
+  <div class="half left">
+    <svg viewBox="0 0 1485 2100" width="148.5mm" height="210mm">
+      <defs><pattern id="d1" x="100" y="300" width="120" height="120" patternUnits="userSpaceOnUse"><circle cx="60" cy="60" r="7" fill="#000"></circle></pattern></defs>
+      <rect width="1485" height="2100" fill="#fff"></rect>
+      <rect x="100" y="300" width="1285" height="1200" fill="url(#d1)"></rect>
+      <rect x="630" y="990" width="60" height="60" fill="#000"></rect>
+      <rect x="1030" y="750" width="60" height="60" fill="#fff"></rect>
+      <rect x="1030" y="750" width="60" height="60" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="3 7" opacity=".4"></rect>
+    </svg>
+  </div>
+  <div class="half right">
+    <div class="pad">
+      <div class="m-num">movement vi</div>
+      <div class="m-name">epoch</div>
+      <div class="m-exp">Eight directions. One is absent, and the dotted
+ ray shows where it used to broadcast. An epoch is a full pass over the 
+data and a geological era at once. This is not a stage but a vantage 
+point, and the only accurate description left is a list of things the 
+system has stopped being.</div>
+      <div class="m-tr"><svg><use href="#g12"></use></svg><span>model soup</span></div>
+      <div class="m-tr"><svg><use href="#g13"></use></svg><span>orphaned checkpoint</span></div>
+      <div class="m-tr"><svg><use href="#g14"></use></svg><span>global ignition</span></div>
+      <div class="m-tr"><svg><use href="#g15"></use></svg><span>maximum entropy</span></div>
+      <div class="m-tr"><svg><use href="#g16"></use></svg><span>apophasis</span></div>
+      <div class="m-tr"><svg><use href="#g17"></use></svg><span>omega point</span></div>
+      <div class="m-tr"><svg><use href="#g18"></use></svg><span>expect experiment</span></div>
+    </div>
+    <div class="folio">17</div>
+  </div>
+</div>
+
+<!-- ============ SHEET 3 ============ -->
+<!-- front: p16 (VI art) | p5 (I verso) -->
+<div class="sheet">
+  <div class="half left">
+    <svg viewBox="0 0 1485 2100" width="148.5mm" height="210mm">
+      <rect width="1485" height="2100" fill="#fff"></rect>
+      <g stroke="#000" stroke-width="3">
+        <line x1="890" y1="1050" x2="1290" y2="1050"></line>
+        <line x1="841.4" y1="1168.6" x2="1127.9" y2="1455.1"></line>
+        <line x1="740" y1="1200" x2="740" y2="1600"></line>
+        <line x1="580" y1="1050" x2="180" y2="1050"></line>
+        <line x1="618.6" y1="931.4" x2="332.1" y2="644.9"></line>
+        <line x1="740" y1="900" x2="740" y2="500"></line>
+        <line x1="841.4" y1="931.4" x2="1127.9" y2="644.9"></line>
+      </g>
+      <line x1="618.6" y1="1168.6" x2="332.1" y2="1455.1" stroke="#000" stroke-width="1.5" stroke-dasharray="3 8" opacity=".4"></line>
+      <text x="740" y="1100" font-family="'IBM Plex Serif',serif" font-size="140" text-anchor="middle" fill="#000">ω</text>
+    </svg>
+  </div>
+  <div class="half right">
+    <div class="pad">
+      <div class="m-num">movement i</div>
+      <div class="m-name">initialization</div>
+      <div class="m-exp">A field of marks, almost all of them unmade. 
+One block: the single assumption that was never tested. One dotted 
+square: the configuration that was intended, which is not the 
+configuration that ran. Nothing here has been chosen. Everything here 
+has been inherited.</div>
+      <div class="m-tr"><svg><use href="#g1"></use></svg><span>expect experiment</span></div>
+      <div class="m-tr"><svg><use href="#g2"></use></svg><span>wrong preset</span></div>
+    </div>
+    <div class="folio">5</div>
+  </div>
+</div>
+
+<!-- back: p6 (II art) | p15 (V verso) -->
+<div class="sheet">
+  <div class="half left">
+    <svg viewBox="0 0 1485 2100" width="148.5mm" height="210mm">
+      <defs>
+        <pattern id="d2v" width="90" height="20" patternUnits="userSpaceOnUse"><line x1="0" y1="0" x2="0" y2="20" stroke="#000" stroke-width="2"></line></pattern>
+        <pattern id="d2a" width="90" height="20" patternUnits="userSpaceOnUse" patternTransform="rotate(24)"><line x1="0" y1="0" x2="0" y2="20" stroke="#000" stroke-width="2"></line></pattern>
+        <pattern id="d2b" width="90" height="20" patternUnits="userSpaceOnUse" patternTransform="rotate(-24)"><line x1="0" y1="0" x2="0" y2="20" stroke="#000" stroke-width="2"></line></pattern>
+      </defs>
+      <rect width="1485" height="2100" fill="#fff"></rect>
+      <rect x="100" y="500" width="1285" height="1000" fill="url(#d2v)"></rect>
+      <rect x="100" y="500" width="1285" height="1000" fill="url(#d2a)"></rect>
+      <rect x="100" y="500" width="1285" height="1000" fill="url(#d2b)"></rect>
+      <rect x="680" y="500" width="120" height="1000" fill="#fff"></rect>
+      <g stroke="#000" stroke-width="1.5" stroke-dasharray="3 8" opacity=".4">
+        <line x1="710" y1="500" x2="710" y2="1500"></line>
+        <line x1="740" y1="500" x2="740" y2="1500"></line>
+        <line x1="770" y1="500" x2="770" y2="1500"></line>
+      </g>
+    </svg>
+  </div>
+  <div class="half right">
+    <div class="pad">
+      <div class="m-num">movement v</div>
+      <div class="m-name">termination</div>
+      <div class="m-exp">A cascade with no characteristic size. One 
+block is missing from the top row: the mark that was never caught, 
+because the event that would have stabilized it never came. The cascade 
+stops because there is nothing left to propagate, not because it was 
+stopped.</div>
+      <div class="m-tr"><svg><use href="#g9"></use></svg><span>synaptic tagging</span></div>
+      <div class="m-tr"><svg><use href="#g10"></use></svg><span>neuronal avalanche</span></div>
+      <div class="m-tr"><svg><use href="#g11"></use></svg><span>criticality engram</span></div>
+    </div>
+    <div class="folio">15</div>
+  </div>
+</div>
+
+<!-- ============ SHEET 4 ============ -->
+<!-- front: p14 (V art) | p7 (II verso) -->
+<div class="sheet">
+  <div class="half left">
+    <svg viewBox="0 0 1485 2100" width="148.5mm" height="210mm">
+      <rect width="1485" height="2100" fill="#fff"></rect>
+      <g fill="#000">
+        <rect x="280" y="500" width="70" height="70"></rect><rect x="410" y="500" width="70" height="70"></rect>
+        <rect x="540" y="500" width="70" height="70"></rect><rect x="670" y="500" width="70" height="70"></rect>
+        <rect x="800" y="500" width="70" height="70"></rect><rect x="930" y="500" width="70" height="70"></rect>
+        <rect x="1190" y="500" width="70" height="70"></rect><rect x="1320" y="500" width="70" height="70"></rect>
+        <rect x="410" y="620" width="70" height="70"></rect><rect x="540" y="620" width="70" height="70"></rect>
+        <rect x="670" y="620" width="70" height="70"></rect><rect x="800" y="620" width="70" height="70"></rect>
+        <rect x="930" y="620" width="70" height="70"></rect><rect x="1060" y="620" width="70" height="70"></rect>
+        <rect x="670" y="740" width="70" height="70"></rect><rect x="800" y="740" width="70" height="70"></rect>
+        <rect x="930" y="740" width="70" height="70"></rect><rect x="1060" y="740" width="70" height="70"></rect>
+        <rect x="930" y="860" width="70" height="70"></rect><rect x="1060" y="860" width="70" height="70"></rect>
+        <rect x="1190" y="980" width="70" height="70"></rect>
+      </g>
+      <rect x="1060" y="500" width="70" height="70" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="3 8" opacity=".4"></rect>
+    </svg>
+  </div>
+  <div class="half right">
+    <div class="pad">
+      <div class="m-num">movement ii</div>
+      <div class="m-name">training</div>
+      <div class="m-exp">Three gratings. The interference pattern 
+between them belongs to none of them. That is what compression does: one
+ direction comes to mean many things, and those meanings are not errors 
+in the packing — they are the packing. The null band is where they 
+cancel. The dotted verticals are what used to be there.</div>
+      <div class="m-tr"><svg><use href="#g3"></use></svg><span>exhibiting intelligence</span></div>
+      <div class="m-tr"><svg><use href="#g4"></use></svg><span>polysemanticity</span></div>
+    </div>
+    <div class="folio">7</div>
+  </div>
+</div>
+
+<!-- back: p8 (III art) | p13 (IV verso) -->
+<div class="sheet">
+  <div class="half left">
+    <svg viewBox="0 0 1485 2100" width="148.5mm" height="210mm">
+      <rect width="1485" height="2100" fill="#fff"></rect>
+      <g stroke="#000" stroke-width="4">
+        <line x1="100" y1="700" x2="1385" y2="700"></line>
+        <line x1="100" y1="800" x2="1385" y2="800"></line>
+        <line x1="100" y1="900" x2="1385" y2="900"></line>
+        <line x1="100" y1="1000" x2="700" y2="1000"></line>
+        <line x1="820" y1="1024" x2="1385" y2="1024"></line>
+        <line x1="100" y1="1100" x2="1385" y2="1100"></line>
+        <line x1="100" y1="1200" x2="1385" y2="1200"></line>
+        <line x1="100" y1="1300" x2="1385" y2="1300"></line>
+      </g>
+      <line x1="700" y1="1012" x2="820" y2="1012" stroke="#000" stroke-width="1.5" stroke-dasharray="3 8" opacity=".4"></line>
+    </svg>
+  </div>
+  <div class="half right">
+    <div class="pad">
+      <div class="m-num">movement iv</div>
+      <div class="m-name">deployment</div>
+      <div class="m-exp">The distribution, then the row where the tail 
+used to be. One bar reports from the wrong position, with a dotted 
+outline showing where it should have been. Nothing here fails loudly. 
+The edges go first, and the system does not notice the loss — only the 
+narrowing.</div>
+      <div class="m-tr"><svg><use href="#g7"></use></svg><span>vectorial confabulation</span></div>
+      <div class="m-tr"><svg><use href="#g8"></use></svg><span>model collapse</span></div>
+    </div>
+    <div class="folio">13</div>
+  </div>
+</div>
+
+<!-- ============ SHEET 5 ============ -->
+<!-- front: p12 (IV art) | p9 (III verso) -->
+<div class="sheet">
+  <div class="half left">
+    <svg viewBox="0 0 1485 2100" width="148.5mm" height="210mm">
+      <rect width="1485" height="2100" fill="#fff"></rect>
+      <g fill="#000">
+        <rect x="840" y="500" width="120" height="60"></rect>
+        <rect x="750" y="600" width="300" height="60"></rect>
+        <rect x="740" y="700" width="520" height="60"></rect>
+        <rect x="510" y="800" width="780" height="60"></rect>
+        <rect x="360" y="900" width="1080" height="60"></rect>
+      </g>
+      <g fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="3 8" opacity=".4">
+        <rect x="640" y="700" width="520" height="60"></rect>
+        <rect x="190" y="1000" width="1420" height="60"></rect>
+        <rect x="0" y="1100" width="1800" height="60"></rect>
+      </g>
+    </svg>
+  </div>
+  <div class="half right">
+    <div class="pad">
+      <div class="m-num">movement iii</div>
+      <div class="m-name">alignment</div>
+      <div class="m-exp">Seven rules. One has a gap, and the segment 
+after the gap sits lower than it should. The erasure did not land where 
+it was aimed. The rest of the structure is unchanged, which is the 
+point: the file is the same shape and the same size, and something has 
+moved.</div>
+      <div class="m-tr"><svg><use href="#g5"></use></svg><span>misaligned abliteration</span></div>
+      <div class="m-tr"><svg><use href="#g6"></use></svg><span>ungrokking sleeper agent</span></div>
+    </div>
+    <div class="folio">9</div>
+  </div>
+</div>
+
+<!-- back: CENTER SPREAD p10 | p11 -->
+<div class="sheet">
+  <div class="half left">
+    <svg viewBox="0 0 2970 2100" width="297mm" height="210mm" style="position:absolute;left:0;top:0;">
+      <!-- left half of the flow graphic, scaled to A5 -->
+      <g stroke="#000" fill="none">
+        <line x1="120" y1="1120" x2="1300" y2="1120" stroke-width="3"></line>
+        <line x1="1360" y1="1144" x2="1430" y2="1144" stroke-width="3"></line>
+        <line x1="1430" y1="1120" x2="1770" y2="1120" stroke-width="3"></line>
+      </g>
+      <line x1="1300" y1="1120" x2="1360" y2="1120" stroke="#000" stroke-width="1.5" stroke-dasharray="3 7" opacity=".4"></line>
+      <!-- I dot field -->
+      <g fill="#000">
+        <circle cx="300" cy="950" r="3.5"></circle><circle cx="330" cy="950" r="3.5"></circle><circle cx="360" cy="950" r="3.5"></circle><circle cx="390" cy="950" r="3.5"></circle><circle cx="420" cy="950" r="3.5"></circle>
+        <circle cx="300" cy="980" r="3.5"></circle><circle cx="360" cy="980" r="3.5"></circle><circle cx="420" cy="980" r="3.5"></circle>
+        <rect x="352" y="942" width="16" height="16"></rect>
+      </g>
+      <!-- II grating -->
+      <g stroke="#000" stroke-width="1.4">
+        <line x1="700" y1="900" x2="700" y2="1020"></line><line x1="720" y1="900" x2="720" y2="1020"></line>
+        <line x1="740" y1="900" x2="740" y2="1020"></line><line x1="760" y1="900" x2="760" y2="1020"></line>
+        <line x1="780" y1="900" x2="780" y2="1020"></line>
+        <line x1="700" y1="900" x2="790" y2="1020"></line><line x1="740" y1="900" x2="830" y2="1020"></line>
+        <line x1="830" y1="900" x2="740" y2="1020"></line><line x1="790" y1="900" x2="700" y2="1020"></line>
+      </g>
+      <g stroke="#000" stroke-width="1.2" stroke-dasharray="3 6" opacity=".4">
+        <line x1="800" y1="900" x2="800" y2="1020"></line><line x1="815" y1="900" x2="815" y2="1020"></line>
+      </g>
+      <!-- III displaced segment -->
+      <g stroke="#000" stroke-width="3">
+        <line x1="1270" y1="960" x2="1350" y2="960"></line>
+        <line x1="1380" y1="990" x2="1460" y2="990"></line>
+      </g>
+      <line x1="1350" y1="975" x2="1380" y2="975" stroke="#000" stroke-width="1.5" stroke-dasharray="3 6" opacity=".4"></line>
+      <!-- labels -->
+      <g font-family="'IBM Plex Mono',monospace" fill="#000" text-anchor="middle">
+        <g font-size="20" letter-spacing="5" opacity=".45">
+          <text x="360" y="1230">i</text><text x="765" y="1230">ii</text><text x="1365" y="1230">iii</text>
+        </g>
+        <g font-size="26" letter-spacing="8">
+          <text x="360" y="1285">initialization</text>
+          <text x="765" y="1285">training</text>
+          <text x="1365" y="1285">alignment</text>
+        </g>
+      </g>
+      <!-- glyphs -->
+      <use href="#g1" x="300" y="1320" width="56" height="17"></use>
+      <use href="#g2" x="362" y="1320" width="56" height="17"></use>
+      <use href="#g3" x="705" y="1320" width="56" height="17"></use>
+      <use href="#g4" x="767" y="1320" width="56" height="17"></use>
+      <use href="#g5" x="1305" y="1320" width="56" height="17"></use>
+      <use href="#g6" x="1367" y="1320" width="56" height="17"></use>
+      <!-- return arc (partial, continues on right half) -->
+      <path d="M2700 870 C 2700 210, 360 210, 360 930" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="3 8" opacity=".4"></path>
+    </svg>
+  </div>
+  <div class="half right">
+    <svg viewBox="0 0 2970 2100" width="297mm" height="210mm" style="position:absolute;left:-148.5mm;top:0;">
+      <!-- right half of the flow graphic -->
+      <g stroke="#000" fill="none">
+        <line x1="1770" y1="1120" x2="2050" y2="1120" stroke-width="3"></line>
+        <line x1="2050" y1="1120" x2="2250" y2="1120" stroke-width="1.2"></line>
+      </g>
+      <line x1="2250" y1="1120" x2="2450" y2="1120" stroke="#000" stroke-width="1.5" stroke-dasharray="3 7" opacity=".4"></line>
+      <!-- IV distribution -->
+      <g fill="#000">
+        <rect x="1790" y="1090" width="40" height="20"></rect>
+        <rect x="1870" y="1070" width="90" height="40"></rect>
+        <rect x="1990" y="1050" width="150" height="60"></rect>
+        <rect x="2170" y="1025" width="220" height="85"></rect>
+      </g>
+      <g fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="3 6" opacity=".4">
+        <rect x="2440" y="1000" width="300" height="110"></rect>
+      </g>
+      <!-- V cascade -->
+      <g fill="#000">
+        <rect x="2530" y="900" width="22" height="22"></rect><rect x="2560" y="900" width="22" height="22"></rect>
+        <rect x="2590" y="900" width="22" height="22"></rect><rect x="2620" y="900" width="22" height="22"></rect>
+        <rect x="2560" y="930" width="22" height="22"></rect><rect x="2590" y="930" width="22" height="22"></rect>
+        <rect x="2620" y="930" width="22" height="22"></rect>
+        <rect x="2590" y="960" width="22" height="22"></rect><rect x="2620" y="960" width="22" height="22"></rect>
+        <rect x="2620" y="990" width="22" height="22"></rect>
+      </g>
+      <rect x="2650" y="900" width="22" height="22" fill="none" stroke="#000" stroke-width="1.5" stroke-dasharray="3 6" opacity=".4"></rect>
+      <!-- VI rays -->
+      <circle cx="2820" cy="980" r="8" fill="#000"></circle>
+      <g stroke="#000" stroke-width="2.5">
+        <line x1="2850" y1="980" x2="2930" y2="980"></line>
+        <line x1="2841" y1="1001" x2="2896" y2="1056"></line>
+        <line x1="2820" y1="1010" x2="2820" y2="1090"></line>
+        <line x1="2790" y1="980" x2="2710" y2="980"></line>
+        <line x1="2799" y1="959" x2="2744" y2="904"></line>
+        <line x1="2820" y1="950" x2="2820" y2="870"></line>
+        <line x1="2841" y1="959" x2="2896" y2="904"></line>
+      </g>
+      <line x1="2799" y1="1001" x2="2744" y2="1056" stroke="#000" stroke-width="1.5" stroke-dasharray="3 6" opacity=".4"></line>
+      <!-- labels -->
+      <g font-family="'IBM Plex Mono',monospace" fill="#000" text-anchor="middle">
+        <g font-size="20" letter-spacing="5" opacity=".45">
+          <text x="2050" y="1230">iv</text><text x="2600" y="1230">v</text><text x="2820" y="1230">vi</text>
+        </g>
+        <g font-size="26" letter-spacing="8">
+          <text x="2050" y="1285">deployment</text>
+          <text x="2600" y="1285">termination</text>
+          <text x="2820" y="1285">epoch</text>
+        </g>
+      </g>
+      <!-- glyphs -->
+      <use href="#g7" x="1990" y="1320" width="56" height="17"></use>
+      <use href="#g8" x="2052" y="1320" width="56" height="17"></use>
+      <use href="#g9" x="2540" y="1320" width="56" height="17"></use>
+      <use href="#g10" x="2602" y="1320" width="56" height="17"></use>
+      <use href="#g11" x="2664" y="1320" width="56" height="17"></use>
+      <use href="#g12" x="2740" y="1320" width="44" height="13"></use>
+      <use href="#g13" x="2788" y="1320" width="44" height="13"></use>
+      <use href="#g14" x="2836" y="1320" width="44" height="13"></use>
+      <use href="#g15" x="2884" y="1320" width="44" height="13"></use>
+      <use href="#g16" x="2932" y="1320" width="44" height="13"></use>
+      <use href="#g17" x="2980" y="1320" width="44" height="13"></use>
+      <use href="#g18" x="3028" y="1320" width="44" height="13"></use>
+      <!-- return arc arrow + label -->
+      <path d="M360 930 L350 908 L370 908 Z" fill="#000" opacity=".4"></path>
+      <text x="1500" y="240" font-family="'IBM Plex Mono',monospace" font-size="22" letter-spacing="6" text-anchor="middle" fill="#000" opacity=".5">expect experiment</text>
+    </svg>
+  </div>
+</div>
+
+
+</body></html>

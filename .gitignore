@@ -11,3 +11,9 @@ node_modules/
 /blob-report/
 /playwright/.cache/
 /playwright/.auth/
+tests/
+projects/mutation26/viz/*.png
+playwright.config.ts
+.github/workflows/playwright.yml
+e2e/example.spec.ts
+projects/mutation26/viz/*.mjs

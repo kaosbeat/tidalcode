@@ -8,7 +8,8 @@ do
   stoprot
   nop5 
   hydramode 1
-  once $ s "  |nnouncement:1"
+  
+  once $ s " announcement:1"
 
 
 do

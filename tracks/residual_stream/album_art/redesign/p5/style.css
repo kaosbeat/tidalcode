@@ -1,0 +1,45 @@
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: #fff; color: #000;
+  font-family: 'IBM Plex Mono', 'JetBrains Mono', ui-monospace, monospace; }
+body { display: flex; flex-direction: column; align-items: center; min-height: 100vh; }
+
+/* the frame is sized by JS to exactly the square's width, so no control row is
+   ever wider than the drawing */
+#frame { display: flex; flex-direction: column; align-items: stretch; }
+
+#ui { display: flex; align-items: center; gap: 12px; padding: 10px 16px;
+  border-bottom: 1px solid #000; position: sticky; top: 0; background: #fff;
+  width: 100%; flex-wrap: wrap; }
+#ui button { font: inherit; font-size: 11px; letter-spacing: 2pt; background: #fff;
+  color: #000; border: 1px solid #000; padding: 4px 12px; cursor: pointer; }
+#ui button:hover { background: #000; color: #fff; }
+#ui select { font: inherit; font-size: 11px; letter-spacing: 1pt; background: #fff;
+  color: #000; border: 1px solid #000; padding: 4px 8px; }
+#ui label { font-size: 11px; letter-spacing: 1pt; }
+#ui input { font: inherit; font-size: 11px; width: 90px; border: 1px solid #000; padding: 3px 6px; }
+#seedout { font-size: 10px; letter-spacing: 1pt; opacity: 0.6; }
+#ui input[type=range] { -webkit-appearance: none; appearance: none; width: 140px; height: 2px;
+  background: #000; outline: none; }
+#ui input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none;
+  width: 10px; height: 10px; background: #000; border: none; cursor: pointer; }
+#ui input[type=range]::-moz-range-thumb { width: 10px; height: 10px; background: #000; border: none; cursor: pointer; }
+
+#canvas-host { display: flex; justify-content: center; padding: 0; width: 100%; }
+#canvas-host canvas { border: 1px solid #000; max-width: 100%; max-height: 72vh; width: auto; height: auto; }
+
+/* one row per effect; the whole panel is exactly the square's width */
+#panel { display: flex; flex-direction: column; width: 100%; border-top: 1px solid #000; }
+.row { display: flex; align-items: center; gap: 12px; padding: 8px 16px;
+  border-top: 1px solid #000; flex-wrap: wrap; }
+.row label { font-size: 10px; letter-spacing: 1pt; display: flex; align-items: center; gap: 6px; }
+.row select { font: inherit; font-size: 10px; background: #fff; color: #000;
+  border: 1px solid #000; padding: 3px 6px; }
+.row button { font: inherit; font-size: 10px; letter-spacing: 2pt; background: #fff; color: #000;
+  border: 1px solid #000; padding: 3px 10px; cursor: pointer; }
+.row button:hover { background: #000; color: #fff; }
+.row input[type=range] { -webkit-appearance: none; appearance: none; width: 110px; height: 2px;
+  background: #000; outline: none; }
+.row input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none;
+  width: 9px; height: 9px; background: #000; border: none; cursor: pointer; }
+.row input[type=range]::-moz-range-thumb { width: 9px; height: 9px; background: #000; border: none; cursor: pointer; }
+#huebar { display: inline-block; width: 90px; height: 10px; border: 1px solid #000; }

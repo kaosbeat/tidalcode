@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>residual stream · iii alignment · p5 live sketch</title>
+<link rel="stylesheet" href="style.css">
+<script src="https://cdn.jsdelivr.net/npm/p5@1.9.4/lib/p5.min.js"></script>
+</head>
+<body>
+<div id="frame">
+  <div id="ui">
+    <button id="prev">prev</button>
+    <select id="movement"></select>
+    <button id="next">next</button>
+    <button id="regen">regen</button>
+    <label>seed <input id="seed" type="number" step="1"></label>
+    <button id="apply">apply</button>
+    <button id="save">save svg</button>
+    <button id="savejson">save json</button>
+    <span id="seedout"></span>
+  </div>
+  <div id="canvas-host"></div>
+  <div id="panel">
+    <div class="row">
+      <label>motion
+        <select id="amode">
+          <option value="off">off</option>
+          <option value="rot">rotation · unison (in place)</option>
+          <option value="spin">rotation · individual</option>
+          <option value="chaos">chaotic</option>
+          <option value="xy">xy drift</option>
+          <option value="scale">scale</option>
+        </select>
+      </label>
+    </div>
+    <div class="row">
+      <label>tint
+        <select id="tint">
+          <option value="off">off</option>
+          <option value="hue">colour · by rotation</option>
+          <option value="radial">colour · by radius</option>
+        </select>
+      </label>
+      <label>hue <input id="huea" type="range" min="0" max="360" value="210"></label>
+      <label>→ <input id="hueb" type="range" min="0" max="360" value="20"></label>
+      <span id="huebar" title="rotation → colour gradient"></span>
+    </div>
+    <div class="row">
+      <label>ink
+        <select id="ink">
+          <option value="off">off</option>
+          <option value="rot">linewidth · by rotation</option>
+          <option value="radial">linewidth · by radius</option>
+        </select>
+      </label>
+      <label>shape
+        <select id="iwave">
+          <option value="sine">sine</option>
+          <option value="saw">saw</option>
+          <option value="triangle">triangle</option>
+          <option value="square">square</option>
+          <option value="random">random</option>
+        </select>
+      </label>
+      <label>amount <input id="iamt" type="range" min="0" max="100" value="30"></label>
+    </div>
+    <div class="row">
+      <label>length
+        <select id="len">
+          <option value="off">off</option>
+          <option value="rot">length · by rotation</option>
+          <option value="radial">length · by radius</option>
+        </select>
+      </label>
+      <label>shape
+        <select id="lwave">
+          <option value="sine">sine</option>
+          <option value="saw">saw</option>
+          <option value="triangle">triangle</option>
+          <option value="square">square</option>
+          <option value="random">random</option>
+        </select>
+      </label>
+      <label>freq
+        <select id="lshape">
+          <option value="1">1×</option>
+          <option value="2">2×</option>
+          <option value="3">3×</option>
+          <option value="4">4×</option>
+        </select>
+      </label>
+      <label>amount <input id="lamt" type="range" min="0" max="100" value="30"></label>
+    </div>
+    <div class="row">
+      <label>drift <input id="drift" type="checkbox"></label>
+      <label>speed <input id="aspeed" type="range" min="0" max="200" value="30"></label>
+      <label>amount <input id="aamount" type="range" min="0" max="100" value="30"></label>
+    </div>
+    <div class="row" id="trans" style="display:none">
+      <label>t <input id="t" type="range" min="0" max="100" value="0"></label>
+      <button id="play">play</button>
+      <button id="cam">cam</button>
+    </div>
+  </div>
+</div>
+<script src="sketch.js"></script>
+</body>
+</html>
