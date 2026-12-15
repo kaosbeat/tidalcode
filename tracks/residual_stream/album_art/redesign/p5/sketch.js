@@ -38,10 +38,41 @@ let hueA = 210, hueB = 20;
 let seq = null;
 let seqActive = false;
 let transPlaying = true;
-let camCtl = { on: false, type: 'orbit', speed: 30, lens: 900, dist: 260 };
+let camCtl = { on: false, type: 'orbit', speed: 30, lens: 900, dist: 260, frame: 'wide' };
 // manual (Blender-style) camera state: drag orbits, scroll wheel / trackpad pinch
 // zooms (dolly), middle-button drag / trackpad two-finger drag pans (screen offset)
 const camM = { yaw: 0, pitch: 0.3, drag: false, pdrag: false, lx: 0, ly: 0, dolly: 1, ox: 0, oy: 0 };
+// the effective base pose eases toward the movement's base pose (scene hand-offs
+// tween the viewport instead of snapping); camTween eases programmatic view sets
+// (preset lens etc.) — both persist across navigation, a manual gesture cancels
+let camPoseCur = null; // initialized on the first camRender (CAM3 is declared below)
+let camTween = null;
+let camFitMove = ''; // movement the fit envelope's holdoff was last armed for
+// close framing rests the camera at a distance matched to its target (the grid
+// scenes rest at dist 30000, where the confabulated trees are distant and small);
+// camCloseMix fades the lattice / colony content out in close framing, since at
+// close range the far copies would sit behind the camera plane and streak
+let camDistCur = 0;
+let camCloseMix = 0;
+// spring-eased screen centre: the view centre chases its desired position with a
+// critically damped spring (deceleration then acceleration — no jerking)
+const camCenterCur = { x: 0, y: 0, vx: 0, vy: 0, init: false };
+function camTweenTo(to, dur = 0.7) {
+  camTween = { from: { yaw: camM.yaw, pitch: camM.pitch, dolly: camM.dolly, ox: camM.ox, oy: camM.oy, lens: camCtl.lens }, to, t: 0, dur };
+}
+// seamless camera-type switch: the new type starts from the orientation the camera
+// is actually at (manual/jitter take it as absolute; automatic types carry it as an
+// anchor), so switching type never jumps the viewpoint
+function camTypeSwitch() {
+  if (camCtl.type === 'manual' || camCtl.type === 'jitter') {
+    camM.yaw = camOriYaw; camM.pitch = camOriPitch;
+  } else {
+    const bp = basePose();
+    camAnchor.yaw = camOriYaw - bp.yaw;
+    camAnchor.pitch = camOriPitch - bp.pitch;
+    camPh = 0;
+  }
+}
 // alignment branch rotation: one primary's whole subtree turns rigidly about the
 // world Y axis through the root (the root stays fixed). The panel toggles pick the
 // branch; MIDI note-on starts a rotation (each successive note-on moves to the next
@@ -98,6 +129,7 @@ let camOriYaw = 0, camOriPitch = 0;
 // (camM.dolly / ox / oy) is persistent: every mode starts from the current view.
 const camJit = {
   dev: '', ccDev: '', chan: -1, // trigger device (+ channel) and controller device
+  devName: '', ccDevName: '', // saved names: follow a re-enumerated device by name
   ranges: { yaw: 0.6, pitch: 0.4, zoom: 0.5 },
   ccs: { yaw: null, pitch: null, zoom: null },
   learn: null,
@@ -197,11 +229,18 @@ function fit3(segs, cam, w, h, pad) {
 // offset is zero); the orbit cam adds a DELTA on top so toggling never jumps
 function basePose() {
   if (movement === 'iii') return { ...CAM_III };
-  // iii-abl copies the iii view: its base pose is CAM_III plus the pose delta that
-  // was on screen at entry, so the hand-off view is identical
-  if (movement === 'iii-abl') return { ...CAM_III, yaw: CAM_III.yaw + ablCam.yaw, pitch: CAM_III.pitch + ablCam.pitch };
-  // iii-slp copies the abl view the same way: its base pose carries the copied delta
-  if (movement === 'iii-slp') return { ...CAM_III, yaw: CAM_III.yaw + slpCam.yaw, pitch: CAM_III.pitch + slpCam.pitch };
+  // hand-off continuity is NOT carried in per-scene deltas any more: the type
+  // anchor and the orbit phase persist across navigation, the manual view lives in
+  // the persistent camM, and camRender eases the effective base pose — so every
+  // scene can rest at its plain base pose and the view still arrives continuous
+  if (movement === 'iii-abl' || movement === 'iii-slp') return { ...CAM_III };
+  // the deployment grid spans ~9000 units (8×8×8 at copy spacing): any rest
+  // distance near the tree's 200 put copies BEHIND the camera plane (inverted,
+  // exploding streaks), so this scene rests far out — mild perspective, every
+  // copy in front of the plane, the lattice reading cleanly. The confabulation
+  // scene rests at the same far pose; its ghost lattice is nofit, so the fit
+  // frames the rewritten tree while the lattice reads as context
+  if (movement === 'iii-iv' || movement === 'iv' || movement === 'iv-conf' || movement === 'iv-col') return { ...CAM_III, dist: 30000 };
   // ii→iii inherits the polysemanticity camera (treePose/treeCam) so the hand-off
   // keeps the same view instead of jumping to a flat pose
   if (movement === 'ii' || movement === 'ii-int' || movement === 'ii-poly' || movement === 'ii-iii') return { ...treePose() };
@@ -219,16 +258,7 @@ function camDelta() {
   return { dYaw: w * 0.6, dPitch: 0, dolly: 1 }; // orbit
 }
 
-// rotate about the focus, then perspective-project with the lens; `scale` is the
-// rest-pose fit so the orbit keeps a stable size instead of auto-fitting each frame.
-// the y sign matches project()/fit3() (canvas y-down vs world y-up), so every
-// projection path draws the same orientation
-const camPt3 = (p, focus, pose, f, dist, scale, center) => {
-  let q = [p[0] - focus[0], p[1] - focus[1], (p[2] || 0) - (focus[2] || 0)];
-  q = rotX(rotY(q, pose.yaw), pose.pitch);
-  const d = f / (f + q[2] + dist);
-  return [center[0] + q[0] * d * scale, center[1] - q[1] * d * scale];
-};
+
 
 // the 3D world for the current view: true 3D geometry where available, else the
 // current 2D list lifted onto a flat plane (carrying its colour/width/alpha)
@@ -238,9 +268,117 @@ function currentWorldSegs(list) {
   return (Array.isArray(list) ? list : []).map((p) => ({ a: [p.a[0], p.a[1], 0], b: [p.b[0], p.b[1], 0], dash: p.dash, alpha: p.alpha, color: p.color, width: p.width }));
 }
 
+// the scene's camera target — what close view follows and wide view re-centres on
+// (assignments agreed with the user): the sleeper scene follows the sleeper, the
+// deployment grid the highlighted copy (else the sleeper's cell), confabulation the
+// confabulated tree, abliteration the moving parts, iii the rotating branch, the ii
+// family the live tree; the default is the drawn content's centroid + extent
+function camTargetWorld(segs) {
+  const mid = (s) => [(s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2, (s.a[2] + s.b[2]) / 2];
+  const centroid = (list) => {
+    if (!list.length) return null;
+    const c = [0, 0, 0];
+    list.forEach((s) => { const m = mid(s); c[0] += m[0]; c[1] += m[1]; c[2] += m[2]; });
+    return [c[0] / list.length, c[1] / list.length, c[2] / list.length];
+  };
+  const radius = (p, list) => {
+    let r = 1;
+    list.forEach((s) => { [s.a, s.b].forEach((q) => { r = Math.max(r, Math.hypot(q[0] - p[0], q[1] - p[1], q[2] - p[2])); }); });
+    return r;
+  };
+  if (movement === 'iii-slp' && slp) {
+    const c = slp.agentC >= 0 ? slp.agentC : 0;
+    return { p: slpWalkPos(slp, c), r: slp.agentR || 60 };
+  }
+  if ((movement === 'iii-iv' || movement === 'iv') && dep) {
+    const cell = dep.cells[dep.hi >= 0 ? dep.hi : dep.sleeperI];
+    return {
+      p: [dep.origin[0] + cell.x * dep.spacing, dep.origin[1] + cell.y * dep.spacing, dep.origin[2] + cell.z * dep.spacing],
+      r: dep.r || 60,
+    };
+  }
+  if (movement === 'iv-conf' && vect && vect.tree && vect.tree.length) {
+    // close view follows the CURRENT confabulated vectorial (the tree the agent
+    // just wrote): its cell position plus its local centroid, extent = the tree
+    // radius — the colony's centre of mass stays the wide mode's focus
+    const c = centroid(vect.tree);
+    const p = vectCellPos(vect.cur);
+    return { p: [p[0] + c[0], p[1] + c[1], p[2] + c[2]], r: vect.r || 60 };
+  }
+  if (movement === 'iv-col' && vect) {
+    // the focus is what is LEFT of the grid: the centre of mass of the (folded)
+    // cells with a radius covering them plus the current tree
+    let cx = 0, cy = 0, cz = 0, n = 0, rc = 0;
+    vect.cells.forEach((ci) => { const p = vectCellPos(ci); cx += p[0]; cy += p[1]; cz += p[2]; n++; });
+    cx /= n; cy /= n; cz /= n;
+    vect.cells.forEach((ci) => { const p = vectCellPos(ci); rc = Math.max(rc, Math.hypot(p[0] - cx, p[1] - cy, p[2] - cz)); });
+    return { p: [cx, cy, cz], r: rc + (vect.r || 60) };
+  }
+  if (movement === 'iii-abl' && abl) {
+    const gp = [];
+    for (let c = 0; c < abl.detached; c++) if (abl.graft[c] && abl.graft[c].p) gp.push({ a: abl.graft[c].p, b: abl.graft[c].p });
+    if (gp.length) {
+      const p = centroid(gp);
+      return { p, r: radius(p, gp) + 60 };
+    }
+  }
+  if (movement === 'iii' && rotCtl.which >= 0) {
+    const arm = segs.filter((s) => s.pi === rotCtl.which);
+    if (arm.length) {
+      const p = centroid(arm);
+      return { p, r: radius(p, arm) };
+    }
+  }
+  const p = centroid(segs);
+  if (!p) return null;
+  return { p, r: radius(p, segs) };
+}
+
 function camRender(segs3, canon) {
   if (!segs3.length) return [];
-  const base = basePose();
+  const nowMs = performance.now();
+  const dtc = Math.min(0.1, Math.max(0, (nowMs - camFitPrev) / 1000));
+  camFitPrev = nowMs;
+  // a scene cut restarts the fit envelope's holdoff: the incoming framing (the
+  // colony focus here, the grid elsewhere) holds for a beat so the first frames
+  // equal the previous scene's last frame, then eases in — never a snap, and
+  // never a jump on the cut frame itself
+  if (movement !== camFitMove) { camFitMove = movement; camFitEnv.t = nowMs; }
+  // programmatic view tweens (preset lens, scene hand-offs): camM and lens ease
+  // toward the target instead of snapping; a manual gesture cancels the tween
+  if (camTween) {
+    camTween.t = Math.min(1, camTween.t + dtc / camTween.dur);
+    const e = camTween.t * camTween.t * (3 - 2 * camTween.t);
+    ['yaw', 'pitch', 'dolly', 'ox', 'oy'].forEach((k) => {
+      const v = camTween.to[k];
+      if (v != null) camM[k] = camTween.from[k] + (v - camTween.from[k]) * e;
+    });
+    if (camTween.to.lens != null) camCtl.lens = camTween.from.lens + (camTween.to.lens - camTween.from.lens) * e;
+    if (camTween.t >= 1) camTween = null;
+  }
+  // the EFFECTIVE base pose eases toward the movement's base pose: a scene hand-off
+  // with a different base pose or rest distance (the grid's 30000) tweens over
+  // ~0.4 s instead of snapping the viewport — so the first frame of the next scene
+  // is the last frame of the previous one, plus the start of an easing move
+  const base0 = basePose();
+  if (!camPoseCur) camPoseCur = { ...base0 };
+  const dp = Math.min(1, dtc / 0.4);
+  ['yaw', 'pitch', 'f', 'dist'].forEach((k) => { camPoseCur[k] += (base0[k] - camPoseCur[k]) * dp; });
+  const base = camPoseCur;
+  // the scene's camera target (close view's subject); only needed in close framing
+  // (wide centres on the content bbox), so the pass is skipped there
+  const tgt = camCtl.frame === 'close' ? camTargetWorld(segs3) : null;
+  const closeTarget = !!tgt;
+  // close framing rests the camera at a distance matched to the target (six times
+  // its radius: enough perspective, nothing of the lattice behind the plane); wide
+  // rests at the movement's base distance. Eased, never snapped
+  const distT = closeTarget ? Math.max(250, Math.min(2000, tgt.r * 6)) : base.dist;
+  if (!camDistCur) camDistCur = distT;
+  camDistCur += (distT - camDistCur) * Math.min(1, dtc / 0.5);
+  const bd = camDistCur;
+  // the lattice / colony content fades out in close framing (at close range the far
+  // copies would sit behind the camera plane and streak)
+  camCloseMix += ((closeTarget ? 1 : 0) - camCloseMix) * Math.min(1, dtc / 0.4);
   // the camera only moves while it is ON: manual mode uses the drag-driven
   // orientation, the automatic types add a delta on top of the base pose. With the
   // cam off every cam-rendered view is its BASE pose (no frozen offset, no leftover
@@ -260,50 +398,106 @@ function camRender(segs3, canon) {
       : { ...base, dolly: 1 };
   camOriYaw = pose.yaw; camOriPitch = pose.pitch;
   const f = on ? camCtl.lens : base.f; // lens only while on; off matches the fit3 lists
-  const dist = base.dist / pose.dolly; // rest pose (offset 0) matches the base view
+  const dist = bd / pose.dolly; // rest pose (offset 0) matches the base view
   // rest-pose fit: the 2D bbox of the BASE-pose projection with fit3's exact scale /
   // offset rule, so the rest view equals fit3() — and with it the landing, journey
   // and settled lists — byte-for-byte, while staying stable in size while orbiting
   const pad = 60;
-  const bboxOf = (segs) => {
+  // the base pose's rotation is fixed per frame: hoist its trig out of the bbox
+  // pass (the deployment grid projects ~77k points per frame)
+  const bcy = Math.cos(base.yaw), bsy = Math.sin(base.yaw);
+  const bcp = Math.cos(base.pitch), bsp = Math.sin(base.pitch);
+  const bboxOf = (segs, inclNofit) => {
     let minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9;
     segs.forEach((s) => {
+      // nofit segs (the confabulation scene's ghost lattice) are context, not the
+      // framed content: the camera FITS the tree, but the CENTERING bbox still
+      // includes the context — centering on the tree instead shifted the whole
+      // lattice ~30px at the cut (the deployment scene centered on its grid)
+      if (!inclNofit && s.nofit) return;
       [s.a, s.b].forEach((p) => {
-        const q = project(p, base);
-        minx = Math.min(minx, q[0]); maxx = Math.max(maxx, q[0]);
-        miny = Math.min(miny, q[1]); maxy = Math.max(maxy, q[1]);
+        const x1 = p[0] * bcy - p[2] * bsy, z1 = p[0] * bsy + p[2] * bcy;
+        const y1 = p[1] * bcp - z1 * bsp, z2 = p[1] * bsp + z1 * bcp;
+        const d = base.f / (base.f + z2 + bd);
+        const qx = x1 * d, qy = -y1 * d;
+        minx = Math.min(minx, qx); maxx = Math.max(maxx, qx);
+        miny = Math.min(miny, qy); maxy = Math.max(maxy, qy);
       });
     });
     return { minx, maxx, miny, maxy };
   };
   const fitS = (bb) => Math.min((W - 2 * pad) / ((bb.maxx - bb.minx) || 1), (H - 2 * pad) / ((bb.maxy - bb.miny) || 1));
-  const bb = bboxOf(segs3);
+  const bbF = bboxOf(segs3, false); // framing bbox: context (nofit) excluded
+  // centering bbox: normally it includes context, but in the confabulation scene
+  // the FOCUS is the colonised part of the grid — the ghost lattice must not pull
+  // the view away from the colony (at entry the colony sits at the grid centre, so
+  // the hand-off frame is unchanged)
+  const bb = (movement === 'iv-conf' || movement === 'iv-col') ? bbF : (segs3.some((s) => s.nofit) ? bboxOf(segs3, true) : bbF);
+  // same hoisting for the camera pose's rotation (also used by the target maths)
+  const cy = Math.cos(pose.yaw), sy = Math.sin(pose.yaw);
+  const cp = Math.cos(pose.pitch), sp = Math.sin(pose.pitch);
+  // ---- camera target & framing modes ----
+  // wide: fit the whole content and re-centre on it with a decel/accel spring (no
+  // jerking when a morph drags the content sideways). close: fit the scene's TARGET
+  // (sleeper, highlighted copy, confabulated tree, …) to half the screen and follow
+  // it with the same spring; if the spring lag would put the target outside a safe
+  // margin, the camera ZOOMS OUT until the target fits again (never a snap)
+  const panX = on && camCtl.type !== 'jitter' ? camM.ox : 0;
+  const panY = on && camCtl.type !== 'jitter' ? camM.oy : 0;
+  let sDes, cDesX, cDesY;
+  if (closeTarget) {
+    // the target's pixel radius is derived from the REST distance, not the
+    // dolly-scaled one: the half-screen framing is a rest property, so the manual
+    // wheel (dolly) still zooms the target in and out instead of trading size
+    // against perspective. Centering uses the live projection so the target sits
+    // exactly at the canvas centre
+    const x1 = tgt.p[0] * cy - tgt.p[2] * sy, z1 = tgt.p[0] * sy + tgt.p[2] * cy;
+    const y1 = tgt.p[1] * cp - z1 * sp, z2 = tgt.p[1] * sp + z1 * cp;
+    const kdRest = f / (f + z2 + bd);
+    const kd = f / (f + z2 + dist);
+    const rp = tgt.r * kdRest;
+    // the subject's radius spans most of the view at rest (a tree grows from its
+    // root, so its bbox is ~r, not 2r — half-screen-by-diameter read as distant);
+    // the manual wheel then zooms beyond it
+    sDes = Math.min(W, H) * 0.8 / rp;
+    // screen y of the target is cyc - y1*kd*s; putting it at H/2 means cyc = H/2 + y1*kd*s
+    cDesX = W / 2 - x1 * kd * (camFitEnv.s || sDes) + panX;
+    cDesY = H / 2 + y1 * kd * (camFitEnv.s || sDes) + panY;
+  } else {
+    const held = rotAngles.some((v) => Math.abs(v) > 1e-3);
+    sDes = canon && !held ? fitS(bboxOf(canon, false)) : fitS(bbF);
+    const scale0 = camFitEnv.s || sDes;
+    cDesX = pad + (W - 2 * pad - (bb.maxx - bb.minx) * scale0) / 2 - bb.minx * scale0 + panX;
+    cDesY = pad + (H - 2 * pad - (bb.maxy - bb.miny) * scale0) / 2 - bb.miny * scale0 + panY;
+  }
+  // critically damped spring on the screen centre: deceleration then acceleration
+  // toward the desired centre, no overshoot, no jerking
+  if (!camCenterCur.init) { camCenterCur.x = cDesX; camCenterCur.y = cDesY; camCenterCur.init = true; }
+  // stiff spring in close framing: the target IS the centre, so it catches up fast
+  const om = closeTarget ? 12 : 6;
+  camCenterCur.vx += (om * om * (cDesX - camCenterCur.x) - 2 * om * camCenterCur.vx) * dtc;
+  camCenterCur.vy += (om * om * (cDesY - camCenterCur.y) - 2 * om * camCenterCur.vy) * dtc;
+  camCenterCur.x += camCenterCur.vx * dtc;
+  camCenterCur.y += camCenterCur.vy * dtc;
   // fit envelope, like a side-chain compressor: the zoom-out that keeps rotated
-  // content in view is instant; the zoom-in holds for a holdoff after the last
-  // zoom-out and then releases slowly toward the canonical framing, so the camera
-  // never pumps back and forth while a branch sweeps
-  const nowMs = performance.now();
-  const dtc = Math.min(0.1, Math.max(0, (nowMs - camFitPrev) / 1000));
-  camFitPrev = nowMs;
-  // EVERY zoom change eases — nothing snaps: zoom-out toward the content tracks at
-  // a fast-but-smooth tau; zoom-in holds ~1.2 s after the last zoom-out and then
-  // releases slowly toward the canonical framing (only when nothing is held), so
-  // the camera never pumps and never zooms in / out too fast
-  if (!camFitEnv.s) { camFitEnv.s = fitS(bb); camFitEnv.t = nowMs; }
-  const held = rotAngles.some((v) => Math.abs(v) > 1e-3);
-  const target = canon && !held ? fitS(bboxOf(canon)) : fitS(bb);
-  if (target < camFitEnv.s - 1e-6) { camFitEnv.s += (target - camFitEnv.s) * Math.min(1, dtc / 0.2); camFitEnv.t = nowMs; }
-  else if (nowMs - camFitEnv.t > 1200) camFitEnv.s += (target - camFitEnv.s) * Math.min(1, dtc / 3.5);
+  // content in view tracks fast; the zoom-in holds for a holdoff after the last
+  // zoom-out and then releases slowly, so the camera never pumps back and forth
+  if (!camFitEnv.s) { camFitEnv.s = sDes; camFitEnv.t = nowMs; }
+  const closeFraming = camCtl.frame === 'close';
+  if (sDes < camFitEnv.s - 1e-6) { camFitEnv.s += (sDes - camFitEnv.s) * Math.min(1, dtc / 0.2); camFitEnv.t = nowMs; }
+  // close framing eases in quickly (its target is the subject, not a framing
+  // release); wide keeps the slow canonical release so the camera never pumps
+  else if (nowMs - camFitEnv.t > (closeFraming ? 200 : 1200)) camFitEnv.s += (sDes - camFitEnv.s) * Math.min(1, dtc / (closeFraming ? 0.8 : 3.5));
   const scale = camFitEnv.s;
-  const center = [
-    // jitter keeps the content CENTERED: pan is a manual-only gesture, so the
-    // screen offset is suppressed in jitter mode (and never randomized into the view)
-    pad + (W - 2 * pad - (bb.maxx - bb.minx) * scale) / 2 - bb.minx * scale + (on && camCtl.type !== 'jitter' ? camM.ox : 0),
-    pad + (H - 2 * pad - (bb.maxy - bb.miny) * scale) / 2 - bb.miny * scale + (on && camCtl.type !== 'jitter' ? camM.oy : 0),
-  ];
+  const cx = camCenterCur.x, cyc = camCenterCur.y;
+  const pt = (p) => {
+    const x1 = p[0] * cy - p[2] * sy, z1 = p[0] * sy + p[2] * cy;
+    const y1 = p[1] * cp - z1 * sp, z2 = p[1] * sp + z1 * cp;
+    const d = f / (f + z2 + dist);
+    return [cx + x1 * d * scale, cyc - y1 * d * scale];
+  };
   return segs3.map((s) => ({
-    a: camPt3(s.a, [0, 0, 0], pose, f, dist, scale, center),
-    b: camPt3(s.b, [0, 0, 0], pose, f, dist, scale, center),
+    a: pt(s.a), b: pt(s.b),
     dash: s.dash, alpha: s.alpha, color: s.color, width: s.width,
   }));
 }
@@ -471,7 +665,7 @@ function treeIIIWorld(sd) {
 // backtracking at a dead end) under the previous scene's ADSR envelope, note-off
 // easing it to a stop where it stands. Everything eases over ABL_DUR.
 let abl = null;
-const ablCam = { yaw: 0, pitch: 0 }; // camera pose copied from iii at entry
+
 let ablSplit = 8; // max equal parts the gap branch splits into (slider 2..16)
 let ablPalette = 'black'; // dotted-parts palette (#ablgrp select); standard is black
 let ablDottedLW = 1; // separate stroke width for the dotted parts (#abllw slider)
@@ -637,7 +831,6 @@ function ablSegs(sd) {
 // (the two broken primaries, joined at the anchor), and changes colour and
 // direction on every note trigger — a chaotic impression.
 let slp = null;
-const slpCam = { yaw: 0, pitch: 0 };
 const SLP_FADE = 1.5;  // colours fade back to black over this long
 const SLP_SPEED = 260; // the sleeper's cruise speed (units/s) — very fast
 const slpRandColor = () => `hsl(${(Math.random() * 360) | 0} 90% 55%)`;
@@ -653,12 +846,43 @@ function slpInit() {
   if (!abl) ablInit(seed);
   const s = JSON.parse(JSON.stringify(abl)); // the full copy of the last abl state
   s.fadeT = 0;
-  s.solid = false;
+  s.settled = false; // dotted → full once the fade completes (s.solid is the edge list!)
   // per-chunk colour at copy time: the fade starts from it
   s.colors = {};
   s.chunkOf.forEach((c) => { if (c >= 0 && s.colors[c] == null) s.colors[c] = ablColor(c); });
-  s.agentC = s.detached > 0 ? 0 : -1; // the sleeper: the first detached part
-  s.agentColor = slpRandColor();
+  // the sleeper: the first part — it moves even if nothing was ever detached
+  s.agentC = 0;
+  // the sleeper's extent (for the camera target): its chunk's radius about the root
+  {
+    const h0 = s.base[s.chunkFirst[0]].a;
+    let ar = 60;
+    s.base.forEach((g, i) => {
+      if (s.chunkOf[i] !== 0) return;
+      [g.a, g.b].forEach((q) => { ar = Math.max(ar, Math.hypot(q[0] - h0[0], q[1] - h0[1], q[2] - h0[2])); });
+    });
+    s.agentR = ar;
+  }
+  // continuity: the sleeper enters in the colour abliteration showed part 0 in, so
+  // the hand-off frame matches; note-ons randomise it from then on
+  s.agentColor = ablColor(0);
+  if (!s.walk[0]) {
+    // start the sleeper on the solid edge closest to where part 0 stands in the
+    // abl state (its graft root, or its walk position) — a random edge teleported
+    // it at the hand-off
+    const g0 = abl.graft[0];
+    const p0 = (g0 && g0.p) || s.base[s.chunkFirst[0]].a;
+    let best = 0, bestD = 1e9, bestT = 0;
+    s.solid.forEach((e, i) => {
+      const g = s.base[e];
+      const dx = g.b[0] - g.a[0], dy = g.b[1] - g.a[1], dz = g.b[2] - g.a[2];
+      const L = dx * dx + dy * dy + dz * dz || 1;
+      const t = Math.max(0, Math.min(1, ((p0[0] - g.a[0]) * dx + (p0[1] - g.a[1]) * dy + (p0[2] - g.a[2]) * dz) / L));
+      const q = [g.a[0] + dx * t, g.a[1] + dy * t, g.a[2] + dz * t];
+      const d = Math.hypot(q[0] - p0[0], q[1] - p0[1], q[2] - p0[2]);
+      if (d < bestD) { bestD = d; best = i; bestT = t; }
+    });
+    s.walk[0] = { e: s.solid[best], t: bestT, dir: 1 };
+  }
   // every other detached part FREEZES where the copy left it
   s.frozen = [];
   for (let c = 0; c < s.detached; c++) s.frozen[c] = slpWalkPos(s, c);
@@ -764,15 +988,368 @@ function slpSegs() {
       }
       const detached = c >= 0 && c < s.detached;
       const root = detached ? s.frozen[c] : home;
-      const col = s.solid ? '#000' : hexLerpBlack(s.colors[c] || '#000', e);
+      const col = s.settled ? '#000' : hexLerpBlack(s.colors[c] || '#000', e);
       return {
         a: [root[0] + g.a[0] - home[0], root[1] + g.a[1] - home[1], root[2] + g.a[2] - home[2]],
         b: [root[0] + g.b[0] - home[0], root[1] + g.b[1] - home[1], root[2] + g.b[2] - home[2]],
-        dash: s.solid ? false : g.dash, color: col, par: g.par, pi: g.pi,
+        dash: s.settled ? false : g.dash, color: col, par: g.par, pi: g.pi,
       };
     }
     return g;
   });
+}
+
+// ---- iii-iv · deployment : the sleeper agent, copied into an 8×8×8 grid ----
+// the transition out of the sleeper scene, in two beats: first everything but the
+// sleeper DECONSTRUCTS (the sleeper's shape freezes and all other lines fade out),
+// then the grid BUILDS UP — the sleeper is one of the grid elements (the inner cell
+// nearest the middle, so the lattice centre sits half a cell off it) and the
+// remaining 8×8×8 copies fill the lattice ONE BY ONE at random positions. MIDI
+// note-ons highlight a different copy every time (one highlighted at a time); once
+// the fill completes, the deployment is complete.
+let dep = null;
+const DEP_DUR = 4.0; // deconstruct everything but the sleeper, then the grid builds up
+const DEP_N = 8;     // the grid is 8×8×8 copies
+
+function depInit() {
+  if (!slp) slpInit();
+  const s = slp;
+  const c = s.agentC >= 0 ? s.agentC : 0;
+  // deep copy of the sleeper's shape: local offsets from the chunk root
+  const home = s.base[s.chunkFirst[c]].a;
+  const shape = [];
+  s.base.forEach((g, i) => {
+    if (g.pi !== 1 || s.chunkOf[i] !== c) return;
+    shape.push({
+      a: [g.a[0] - home[0], g.a[1] - home[1], g.a[2] - home[2]],
+      b: [g.b[0] - home[0], g.b[1] - home[1], g.b[2] - home[2]],
+    });
+  });
+  // the sleeper, frozen where it stopped: it becomes ONE of the grid elements (the
+  // inner cell nearest the middle), so the lattice centre sits half a cell off it —
+  // "near" the middle rather than pinned to it
+  const root = slpWalkPos(s, c);
+  // grid spacing from the shape's extent
+  let r = 1;
+  shape.forEach((sg) => { [sg.a, sg.b].forEach((p) => { r = Math.max(r, Math.hypot(p[0], p[1], p[2])); }); });
+  const spacing = r * 2.4;
+  const cells = gridLattice(DEP_N);
+  const sleeperI = cells.findIndex((cc) => cc.x === -0.5 && cc.y === -0.5 && cc.z === -0.5);
+  const so = cells[sleeperI];
+  // lattice origin so the sleeper's cell lands exactly on the frozen sleeper
+  const origin = [root[0] - so.x * spacing, root[1] - so.y * spacing, root[2] - so.z * spacing];
+  // random fill order (Fisher-Yates), the sleeper's cell first: the copies appear
+  // one by one at random positions of the grid during the build-up
+  const order = cells.map((_, i) => i);
+  for (let i = order.length - 1; i > 0; i--) { const j = (Math.random() * (i + 1)) | 0; const tmp = order[i]; order[i] = order[j]; order[j] = tmp; }
+  order.splice(order.indexOf(sleeperI), 1);
+  order.unshift(sleeperI);
+  const rank = new Array(cells.length);
+  order.forEach((ci, k) => { rank[ci] = k; });
+  dep = { shape, root, origin, spacing, r, color: s.agentColor, t: 0, hi: -1, hiColor: '#000', cells, rank, sleeperI };
+}
+
+// an n×n×n lattice of cell offsets around the origin (the deployment grid, and the
+// confabulation scene's ghost lattice at its own size)
+function gridLattice(n) {
+  const mid = (n - 1) / 2;
+  const out = [];
+  for (let x = 0; x < n; x++)
+    for (let y = 0; y < n; y++)
+      for (let z = 0; z < n; z++) out.push({ x: x - mid, y: y - mid, z: z - mid });
+  return out;
+}
+
+// the deployment scene's world segs, in two beats: first everything but the
+// sleeper deconstructs (fades out), then the grid BUILDS UP — the sleeper is the
+// middle cell's copy from the start and the remaining copies fill the lattice one
+// by one at random positions (rank order), each popping in over a short window
+function depSegs() {
+  if (!dep) depInit();
+  // the settled deployment STATE never replays the fade (regen on `iv` rebuilds it
+  // straight at its end frame)
+  if (movement === 'iv' && dep.t < 1) dep.t = 1;
+  const d = dep;
+  const out = [];
+  // beat 1 · deconstruct: all but the sleeper fades out — the fade starts a beat
+  // after the cut so the first frame is exactly the previous scene's last frame
+  const fade = 1 - depSmooth(Math.max(0, d.t - 0.06) / 0.3);
+  if (fade > 0.001 && slp) {
+    slpSegs().forEach((g, i) => {
+      const b = slp.base[i];
+      if (b.pi === 1 && slp.chunkOf[i] === slp.agentC) return; // the sleeper is a cell now
+      out.push({ a: g.a, b: g.b, dash: g.dash, color: g.color, alpha: fade, par: g.par, pi: g.pi });
+    });
+  }
+  // beat 2 · build-up: copies fill the lattice one by one, random positions
+  const n = d.cells.length;
+  d.cells.forEach((cell, ci) => {
+    const sleeper = ci === d.sleeperI;
+    const start = sleeper ? 0 : 0.28 + 0.6 * (d.rank[ci] / (n - 1));
+    const ap = sleeper ? 1 : Math.max(0, Math.min(1, (d.t - start) / 0.08));
+    if (ap <= 0.001) return;
+    const ox = d.origin[0] + cell.x * d.spacing;
+    const oy = d.origin[1] + cell.y * d.spacing;
+    const oz = d.origin[2] + cell.z * d.spacing;
+    const col = ci === d.hi ? d.hiColor : sleeper ? d.color : '#000';
+    d.shape.forEach((sg) => {
+      out.push({ a: [ox + sg.a[0], oy + sg.a[1], oz + sg.a[2]], b: [ox + sg.b[0], oy + sg.b[1], oz + sg.b[2]], dash: true, color: col, alpha: ap, par: -1, pi: 1 });
+    });
+  });
+  return out;
+}
+const depSmooth = (u) => { const t = Math.max(0, Math.min(1, u)); return t * t * (3 - 2 * t); };
+
+// ---- phase end-state snapshots ----
+// scenes continue their predecessor's story on entry (slp copies abl, dep copies
+// slp, conf copies dep), so jumping straight to one — dropdown, `next` before the
+// triggers arrived, `prev` with nothing built — would show an unprocessed state.
+// Each scene auto-saves its end-state the moment it completes, and the top bar's
+// "save state" button saves the current state on demand; on navigate, a missing or
+// unfinished predecessor state falls back to the saved snapshot (deep-cloned, so
+// playing never mutates the snapshot). Snapshots persist in localStorage and
+// export / import with save json / load json.
+let snapshots = {};
+const SNAP_KEY = { 'iii-abl': 'iii-abl', 'iii-slp': 'iii-slp', 'iii-iv': 'iv', 'iv': 'iv' };
+
+function snapSave(key) {
+  const get = { 'iii-abl': () => abl, 'iii-slp': () => slp, 'iv': () => dep }[key];
+  if (!get) return false;
+  const st = get();
+  if (!st) return false;
+  snapshots[key] = JSON.parse(JSON.stringify(st));
+  persist();
+  rslog('snapshot saved', key);
+  return true;
+}
+
+// the predecessor state a scene needs, and whether the live one is unfinished
+function snapPrereq(target) {
+  if (target === 'iii-slp') return { key: 'iii-abl', ready: !!abl && !!abl.broken[0] && !!abl.broken[1] && abl.detached >= ablSplit };
+  if (target === 'iii-iv' || target === 'iv') return { key: 'iii-slp', ready: !!slp && !!slp.settled };
+  if (target === 'iv-conf') return { key: 'iv', ready: !!dep && dep.t >= 1 };
+  return null;
+}
+
+function snapUse(target) {
+  const p = snapPrereq(target);
+  if (!p || p.ready || !snapshots[p.key]) return;
+  const s = JSON.parse(JSON.stringify(snapshots[p.key]));
+  if (p.key === 'iii-abl') abl = s;
+  else if (p.key === 'iii-slp') { slp = s; slp.fadeT = 1; slp.settled = true; }
+  else { dep = s; dep.t = 1; }
+  rslog('snapshot restored', p.key, 'for', target);
+}
+
+// ---- iv-conf · vectorial confabulation : the agent colonises the grid ----
+// inside the deployment grid a coloured confabulated tree COLONISES: every MIDI
+// note-on it hops to a random node NEXT TO the colonised region (any side of the
+// frontier), replaces that sleeper copy with a freshly drawn orthogonal tree (new
+// seed, same size as the sleeper's shape, drawn in segment by segment) and the
+// previous tree stays behind as a colonised node. Once no frontier is left (the
+// whole grid colonised) it starts replacing random nodes instead. Uncolonised
+// cells keep their sleeper copy as a faint ghost context (nofit: the camera frames
+// the trees, the lattice reads as context). Parameters: tree size, forks
+// (complexity), grid size, root orientation, palette.
+const VECT_NBR = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+let vect = null;
+let vectCtl = { size: 1, forks: 3, grid: DEP_N, orient: 'up', palette: 'spectrum', build: 1 }; // build = draw-in seconds
+const VECT_DIR = { up: [0, 1, 0], down: [0, -1, 0], left: [-1, 0, 0], right: [1, 0, 0], front: [0, 0, 1], back: [0, 0, -1] };
+
+// a random ORTHOGONAL tree: axis-aligned segments, forks by complexity, a segment
+// budget from the sleeper shape's size; ci is the colour lineage (a fork starts a
+// new lineage) so the palette can tint the branches apart
+function vectMake(sd, unit, budget, forks) {
+  const rng = mulberry32(sd);
+  const dirs = AX.concat(AX.map((a) => [-a[0], -a[1], -a[2]]));
+  const eq = (a, b) => Math.abs(a[0] - b[0]) < 0.5 && Math.abs(a[1] - b[1]) < 0.5 && Math.abs(a[2] - b[2]) < 0.5;
+  const back = (d) => [-d[0], -d[1], -d[2]];
+  const segs = [];
+  const frontier = [{ p: [0, 0, 0], d: [0, 1, 0], ci: 0 }];
+  const forkP = 0.06 + forks * 0.1;
+  let guard = 0;
+  while (frontier.length && segs.length < budget && guard++ < budget * 10) {
+    const n = frontier.splice((rng() * frontier.length) | 0, 1)[0];
+    let d = n.d;
+    if (rng() < 0.5) {
+      const opts = dirs.filter((v) => !eq(v, back(n.d)));
+      d = opts[(rng() * opts.length) | 0];
+    }
+    const len = unit * (0.7 + rng() * 0.9);
+    const p = [n.p[0] + d[0] * len, n.p[1] + d[1] * len, n.p[2] + d[2] * len];
+    segs.push({ a: n.p, b: p, ci: n.ci });
+    const kids = rng() < forkP && segs.length < budget - 1 ? 2 : 1;
+    for (let k = 0; k < kids; k++) {
+      let cd = d;
+      if (k === 1) {
+        const opts = dirs.filter((v) => !eq(v, back(d)) && !eq(v, d));
+        if (opts.length) cd = opts[(rng() * opts.length) | 0];
+      }
+      frontier.push({ p: p.slice(), d: cd, ci: (n.ci + 1) % 4 });
+    }
+  }
+  return segs;
+}
+
+// turn the whole tree so its root grows toward the chosen direction (the generation
+// always grows up; the orientation parameter rotates it into place)
+function vectOrient(segs, orient) {
+  const t = VECT_DIR[orient] || VECT_DIR.up;
+  const dot = Math.max(-1, Math.min(1, t[1]));
+  if (dot > 0.9999) return segs;
+  if (dot < -0.9999) return segs.map((g) => ({ ...g, a: [g.a[0], -g.a[1], g.a[2]], b: [g.b[0], -g.b[1], g.b[2]] }));
+  const ax = norm3(cross3([0, 1, 0], t));
+  const ang = Math.acos(dot);
+  return segs.map((g) => ({ ...g, a: rotAxis(g.a, ax, ang), b: rotAxis(g.b, ax, ang) }));
+}
+
+function vectInit() {
+  if (!dep) depInit();
+  const d = dep;
+  let unit = 0;
+  d.shape.forEach((sg) => { unit += Math.hypot(sg.b[0] - sg.a[0], sg.b[1] - sg.a[1], sg.b[2] - sg.a[2]); });
+  unit = d.shape.length ? unit / d.shape.length : 40;
+  vect = { unit, budget: d.shape.length, cells: gridLattice(vectCtl.grid), N: vectCtl.grid, colonized: {}, colonizedSet: new Set(), cur: -1, tree: null, t: 0 };
+  vectReset();
+}
+
+// (re)start the colonisation: the sleeper's cell is the first colonised node and
+// holds the first confabulated tree (also used when the grid size changes)
+function vectReset() {
+  let cur = vect.cells.findIndex((cc) => cc.x === -0.5 && cc.y === -0.5 && cc.z === -0.5);
+  if (cur < 0) cur = 0;
+  vect.colonized = {};
+  vect.colonizedSet = new Set([cur]);
+  vect.cur = cur;
+  vectHop(true);
+}
+
+// colonise the next node and rewrite the tree there: the previous tree freezes
+// into its cell (it stays as a colonised node); the new target is a random frontier
+// cell next to the colonised region — any side of it — or, once no frontier is
+// left (or in model collapse, where triggers replace random nodes), any random
+// cell in the grid
+function vectHop(first, random) {
+  if (!vect) return;
+  if (!first && vect.tree) vect.colonized[vect.cur] = vect.tree;
+  const N = vect.N;
+  const mid = (N - 1) / 2;
+  const frontier = new Set();
+  vect.colonizedSet.forEach((ci) => {
+    const c = vect.cells[ci];
+    const ix = c.x + mid, iy = c.y + mid, iz = c.z + mid;
+    VECT_NBR.forEach(([dx, dy, dz]) => {
+      const jx = ix + dx, jy = iy + dy, jz = iz + dz;
+      if (jx < 0 || jy < 0 || jz < 0 || jx >= N || jy >= N || jz >= N) return;
+      const j = (jx * N + jy) * N + jz;
+      if (!vect.colonizedSet.has(j)) frontier.add(j);
+    });
+  });
+  // hop to the frontier (a random side of the colonised region); when nothing is
+  // left to colonise — or in model collapse — replace random nodes instead
+  const target = !random && frontier.size
+    ? [...frontier][(Math.random() * frontier.size) | 0]
+    : (Math.random() * vect.cells.length) | 0;
+  vect.cur = target;
+  vect.colonizedSet.add(target);
+  const sd = (Math.random() * 1e9) | 0;
+  // the un-oriented tree is kept so the orientation parameter can re-aim the live
+  // tree without regenerating it
+  vect.raw = vectMake(sd, vect.unit, Math.max(8, Math.round(vect.budget * vectCtl.size)), vectCtl.forks);
+  vect.tree = vectOrient(vect.raw, vectCtl.orient);
+  // the tree's extent about its root (for the camera target)
+  vect.r = 60;
+  vect.tree.forEach((sg) => { [sg.a, sg.b].forEach((q) => { vect.r = Math.max(vect.r, Math.hypot(q[0], q[1], q[2])); }); });
+  vect.t = 0;
+}
+
+// ---- model collapse : the grid folds, it never empties ----
+// collapse Z / Y push the top layer of that axis one level down per press
+// (8×8×8 → 8×8×7 → … → 8×8×1); collapse X folds everything onto a single layer in
+// one press. Nodes are NEVER removed — they stack on top of each other, and the
+// triggers keep replacing random nodes in the pile. The camera focuses on what is
+// left of the grid (the centre of mass of the folded cells).
+function colSpread(a) {
+  if (!vect) return 0;
+  let mn = 1e9, mx = -1e9;
+  vect.cells.forEach((c) => { mn = Math.min(mn, c[a]); mx = Math.max(mx, c[a]); });
+  return mx - mn;
+}
+function collapseAxis(a) {
+  if (!vect) return;
+  if (a === 'x') {
+    let mn = 1e9;
+    vect.cells.forEach((c) => { mn = Math.min(mn, c.x); });
+    vect.cells.forEach((c) => { c.x = mn; });
+    rslog('collapse X', 'grid folded onto one layer');
+  } else {
+    if (colSpread(a) <= 0) return;
+    let mx = -1e9;
+    vect.cells.forEach((c) => { mx = Math.max(mx, c[a]); });
+    vect.cells.forEach((c) => { if (c[a] === mx) c[a] -= 1; });
+    rslog('collapse', a.toUpperCase(), 'layer folded down');
+  }
+}
+function syncColUI() {
+  const st = document.getElementById('colstat');
+  if (st && vect) st.textContent = 'grid ' + ['x', 'y', 'z'].map((a) => colSpread(a) + 1).join('×');
+  ['x', 'y', 'z'].forEach((a) => { const b = document.getElementById('col' + a); if (b) b.disabled = colSpread(a) <= 0; });
+}
+
+// world position of a grid cell (the lattice origin + the cell offset)
+function vectCellPos(ci) {
+  const d = dep, c = vect.cells[ci];
+  return [d.origin[0] + c.x * d.spacing, d.origin[1] + c.y * d.spacing, d.origin[2] + c.z * d.spacing];
+}
+
+// the confabulation scene's world segs: the uncolonised sleeper copies (ghost
+// lattice), the colonised nodes' frozen trees, and the current tree drawing in
+// over its cell's fading sleeper copy (ghosts are nofit: the camera frames the
+// trees, the lattice reads as context around it)
+function vectSegs() {
+  if (!vect) vectInit();
+  const v = vect, d = dep;
+  const out = [];
+  const pal = PALETTES[vectCtl.palette] || PALETTES.spectrum;
+  // the ghost fade waits for the tree to finish drawing in, so the first frame is
+  // exactly the deployment state's last frame (full-strength copies)
+  const galpha = (1 - 0.9 * depSmooth((v.t - 0.45) / 0.55)) * (1 - camCloseMix);
+  const curFade = (1 - Math.min(1, v.t / 0.45)) * (1 - camCloseMix);
+  v.cells.forEach((cell, ci) => {
+    const colonised = v.colonizedSet.has(ci);
+    if (colonised && ci !== v.cur) return; // colonised: its tree is drawn below
+    // the current cell's sleeper copy fades out as the new tree draws over it;
+    // uncolonised cells keep their copy at the ghost alpha
+    const ap = ci === v.cur ? curFade : galpha;
+    if (ap <= 0.001) return;
+    const p = vectCellPos(ci);
+    d.shape.forEach((sg) => {
+      out.push({ a: [p[0] + sg.a[0], p[1] + sg.a[1], p[2] + sg.a[2]], b: [p[0] + sg.b[0], p[1] + sg.b[1], p[2] + sg.b[2]], dash: true, color: ci === d.sleeperI && ci === v.cur ? d.color : '#000', alpha: ap, par: -1, pi: 1, nofit: true });
+    });
+  });
+  // colonised nodes keep the tree they were colonised with (faded out in close
+  // framing: at close range the far cells would streak behind the camera plane)
+  const colAlpha = 1 - camCloseMix;
+  if (colAlpha > 0.001) v.colonizedSet.forEach((ci) => {
+    if (ci === v.cur) return;
+    const tr = v.colonized[ci];
+    if (!tr) return;
+    const p = vectCellPos(ci);
+    tr.forEach((sg) => {
+      out.push({ a: [p[0] + sg.a[0], p[1] + sg.a[1], p[2] + sg.a[2]], b: [p[0] + sg.b[0], p[1] + sg.b[1], p[2] + sg.b[2]], dash: false, color: pal[sg.ci % 4], alpha: colAlpha, par: -1, pi: 1 });
+    });
+  });
+  // the current tree draws in segment by segment
+  if (v.tree) {
+    const n = v.tree.length;
+    const p = vectCellPos(v.cur);
+    v.tree.forEach((sg, i) => {
+      const ap = Math.max(0, Math.min(1, (v.t * (n + 10) - i) / 10));
+      if (ap <= 0.001) return;
+      out.push({ a: [p[0] + sg.a[0], p[1] + sg.a[1], p[2] + sg.a[2]], b: [p[0] + sg.b[0], p[1] + sg.b[1], p[2] + sg.b[2]], dash: false, color: pal[sg.ci % 4], alpha: ap, par: -1, pi: 1 });
+    });
+  }
+  return out;
 }
 
 // turn one primary's whole subtree rigidly about an arbitrary axis through the
@@ -794,8 +1371,6 @@ function rotateBranch(segs, which, ang, axis) {
 let treeCtl = { speed: 40, size: 3, mult: 1, complexity: 3, collapse: 'shrink', grow: 'burst', palette: 'spectrum', dash: 'solid', polyN: 4 };
 let liveTree = null;
 let mFadeColors = true; // phase-0 option: fade the poly colours out before folding
-let dbgOn = false; // top-bar debug toggle: log live-tree stats to the console
-let dbgPrev = 0;
 
 // colour palettes for the polysemanticity mutation; 'black' keeps everything
 // monochrome, the others give the simultaneous divergent branches distinct hues
@@ -988,7 +1563,6 @@ function liveEvent(tree) {
     tree.alive++;
     budget.left--;
   }
-  if (dbgOn) rslog('event', 'removed', removed, 'deficit', deficit, 'alive', tree.alive, 'cap', tree.cap, 'budgetLeft', budget.left);
 }
 
 // advance the tree and return it projected in 3D (through the orbit camera)
@@ -1432,11 +2006,16 @@ function navigate(target) {
   const from = ORDER.indexOf(fromKey);
   const to = ORDER.indexOf(target);
   if (to < 0 || (from === to && !seqActive && !journeyActive)) return;
+  // a scene entered without its predecessor's processed state falls back to the
+  // saved end-state snapshot (dropdown jumps, fast `next`, `prev` with nothing built)
+  snapUse(target);
   movement = target;
   // per-scene camera preset: recall the assignment saved for this scene
   const pnScene = camScene[movement];
   if (pnScene && camPresets[pnScene]) camApplyPreset(pnScene);
-  animT0 = millis() / 1000; // the new movement's ambient animation starts here
+  // NOTE: the ambient clock is NOT reset here — one global phase keeps the drift
+  // continuous across the hand-off (a reset made the first frame jump by the
+  // ambient offset); regen() still restarts it for a freshly built field
   document.getElementById('movement').value = target;
   // NOTE: no loadAnim here — the user's animation effects (motion/tint/ink/...)
   // persist across navigation; only the field crossfades.
@@ -1444,9 +2023,9 @@ function navigate(target) {
   // draw() in the wrong branch and the canvas never reaches the new phase.
   tweenActive = false;
   fadeActive = false;
-  camPh = 0; // each movement starts at its base pose (no leftover orbit offset)
-  camFitEnv.s = 0; // and the fit envelope starts fresh too
-  camAnchor.yaw = 0; camAnchor.pitch = 0; // a fresh movement carries no type anchor
+  // NOTE: the camera is NOT reset here — the orbit phase, type anchor, manual view
+  // and fit envelope all persist across navigation, and camRender eases the base
+  // pose toward the new scene's, so `next` never snaps the viewport
   // leaving ii clears any inherited pose; entering ii from the i→ii grow copies
   // the grow's exact camera pose (treeCam) so the view is identical across the
   // hand-off (a direct cut — same geometry, no journey morph).
@@ -1483,8 +2062,9 @@ function navigate(target) {
     if (fromKey === 'ii') {
       treeCam = { yaw: camOriYaw, pitch: camOriPitch };
     }
-    liveTree = liveTreeMake(seed);
-    camPh = 0;
+    // the live tree is a stateful simulation: keep the one on screen (ii-poly shares
+    // it) instead of regrowing, so the hand-off shows the same object
+    if (!liveTree) liveTree = liveTreeMake(seed);
     seqActive = false;
     journeyActive = false;
     tweenActive = false;
@@ -1496,21 +2076,58 @@ function navigate(target) {
   }
   if (target === 'iii-abl') {
     // direct copy of the whole view: the abl scene is built from the exact tree on
-    // screen (held rotations included) and the camera pose delta is copied over
+    // screen (held rotations included); the camera carries over on its own (the
+    // base pose is the same CAM_III and the view state persists)
     ablInit(seed);
-    ablCam.yaw = camOriYaw - CAM_III.yaw;
-    ablCam.pitch = camOriPitch - CAM_III.pitch;
     rslog('navigate -> iii-abl (view copied)');
     syncTransUI();
     redraw();
     return;
   }
   if (target === 'iii-slp') {
-    // full copy of the state misaligned abliteration was left in, plus the view
+    // full copy of the state misaligned abliteration was left in; the view carries
+    // over on its own (same CAM_III base, persistent view state)
     slpInit();
-    slpCam.yaw = camOriYaw - CAM_III.yaw;
-    slpCam.pitch = camOriPitch - CAM_III.pitch;
     rslog('navigate -> iii-slp (abl state copied)');
+    syncTransUI();
+    redraw();
+    return;
+  }
+  if (target === 'iii-iv') {
+    // the deployment transition: the sleeper's shape freezes and the grid of deep
+    // copies builds up around it; the view carries over and the fit envelope eases
+    // out to the grid's framing instead of snapping
+    depInit();
+    rslog('navigate -> iii-iv (deployment transition)');
+    syncTransUI();
+    redraw();
+    return;
+  }
+  if (target === 'iv') {
+    // the deployment STATE: the settled end frame of the transition. Arriving from
+    // the transition keeps its grid (and any highlighted copy); entering it directly
+    // settles at once instead of replaying the fade.
+    if (!dep || dep.t < 1) { depInit(); dep.t = 1; }
+    rslog('navigate -> iv (deployment state)');
+    syncTransUI();
+    redraw();
+    return;
+  }
+  if (target === 'iv-conf') {
+    // the confabulated tree stands in the deployment grid: the grid is rebuilt from
+    // the slp state if needed; the view carries over and the fit eases to the tree
+    vectInit();
+    rslog('navigate -> iv-conf (vectorial confabulation)');
+    syncTransUI();
+    redraw();
+    return;
+  }
+  if (target === 'iv-col') {
+    // model collapse continues the confabulated grid: the folds persist while the
+    // scene is open; entering fresh starts an unfolded grid
+    if (!vect) vectInit();
+    syncColUI();
+    rslog('navigate -> iv-col (model collapse)');
     syncTransUI();
     redraw();
     return;
@@ -1580,6 +2197,8 @@ function navigate(target) {
 }
 
 function ambientOn() {
+  // the grid scenes are settled states: no ambient drift over the copies / tree
+  if (movement === 'iii-iv' || movement === 'iv' || movement === 'iv-conf' || movement === 'iv-col') return false;
   return !MOVEMENTS[movement].morph && !seqActive;
 }
 
@@ -1590,7 +2209,14 @@ function syncTransUI() {
   // during a transition (or on a live-tree track) the generic effect rows are
   // replaced: transitions show the phase groups, the tree tracks show #treegrp.
   const fx = document.getElementById('fxrows');
-  if (fx) fx.style.display = (morph || tree) ? 'none' : 'flex';
+  // the grid scenes (deployment / confabulation) drop the generic effect rows too:
+  // motion / tint / ink / length are redundant there — the scenes own their look
+  const gridScene = movement === 'iii-iv' || movement === 'iv' || movement === 'iv-conf' || movement === 'iv-col';
+  if (fx) fx.style.display = (morph || tree || gridScene) ? 'none' : 'flex';
+  // the play / t row is shared by BOTH transitions (i→ii and ii→iii): one layout
+  // for every morph, the phase groups below it differ per transition
+  const tplay = document.getElementById('transplay');
+  if (tplay) tplay.style.display = morph ? 'flex' : 'none';
   const tr = document.getElementById('trans');
   if (tr) tr.style.display = MOVEMENTS[movement].morph === 'i-ii' ? 'flex' : 'none';
   const t3 = document.getElementById('trans3');
@@ -1612,6 +2238,11 @@ function syncTransUI() {
   }
   const ag = document.getElementById('ablgrp');
   if (ag) ag.style.display = movement === 'iii-abl' ? 'flex' : 'none';
+  const vg = document.getElementById('vectgrp');
+  if (vg) vg.style.display = movement === 'iv-conf' ? 'flex' : 'none';
+  const cgr = document.getElementById('colgrp');
+  if (cgr) cgr.style.display = movement === 'iv-col' ? 'flex' : 'none';
+  if (movement === 'iv-col') syncColUI();
   // the abl scene drops the tint / ink / length effect rows (not needed here); the
   // dotted parts get their palette in #ablgrp instead
   const ablScene = movement === 'iii-abl';
@@ -1694,6 +2325,35 @@ function onMidi(e) {
     slpAgentTurn(slp);
     return;
   }
+  // in the deployment scene / state note-ons highlight a different grid copy every
+  // time (the settled state keeps the same interaction). The hop is RANDOM, not
+  // sequential: each trigger can land far away — the close camera then follows it
+  // (spring follow + safety zoom-out absorb the distance)
+  if (movement === 'iii-iv' || movement === 'iv') {
+    if (hi !== 0x90 || vel === 0) return;
+    if (!dep) depInit();
+    let next = dep.hi;
+    while (next === dep.hi) next = (Math.random() * dep.cells.length) | 0;
+    dep.hi = next;
+    dep.hiColor = slpRandColor();
+    return;
+  }
+  // in the confabulation scene every note-on colonises the next grid node: the
+  // tree is rewritten there from scratch and the old one stays behind colonised
+  if (movement === 'iv-conf') {
+    if (hi !== 0x90 || vel === 0) return;
+    if (!vect) vectInit();
+    vectHop(false);
+    return;
+  }
+  // model collapse: the triggers keep changing a RANDOM node (in the pile they
+  // replace each other on top of every other)
+  if (movement === 'iv-col') {
+    if (hi !== 0x90 || vel === 0) return;
+    if (!vect) vectInit();
+    vectHop(false, true);
+    return;
+  }
   if (movement === 'iii-abl') {
     if (!abl) ablInit(seed);
     if (hi !== 0x90 || vel === 0) {
@@ -1703,7 +2363,13 @@ function onMidi(e) {
     }
     if (!abl.broken[0]) { abl.broken[0] = true; abl.breakT[0] = 0; return; }
     if (!abl.broken[1]) { abl.broken[1] = true; abl.breakT[1] = 0; return; }
-    if (abl.detached < ablSplit) { ablDetach(abl.detached++); return; }
+    if (abl.detached < ablSplit) {
+      ablDetach(abl.detached++);
+      // the phase's end-state: every part has left the root — snapshot it so a
+      // later jump to the sleeper / deployment scenes lands on a processed state
+      if (abl.detached >= ablSplit) snapSave('iii-abl');
+      return;
+    }
     const c = abl.slideCycle % abl.detached;
     abl.slideCycle++;
     startSlide(c);
@@ -1729,11 +2395,19 @@ function onMidi(e) {
 // assigns a dispatcher that checks the CURRENT role ids at message time, so no
 // role can steal a port from another (the jitter attach used to overwrite the
 // rotation handler whenever both pickers named the same device)
+const midiUnrouted = new Set();
 function midiHandler(id) {
   return (e) => {
-    if (id === midiPortId) onMidi(e);
-    if (id === camJit.dev) onJitTrigger(e);
-    if (id === camJit.ccDev) onJitCc(e);
+    let routed = false;
+    if (id === midiPortId) { onMidi(e); routed = true; }
+    if (id === camJit.dev) { onJitTrigger(e); routed = true; }
+    if (id === camJit.ccDev) { onJitCc(e); routed = true; }
+    // a message on a port no role claims means a device picker lost its id (the
+    // device re-enumerated): say so once per port instead of failing silently
+    if (!routed && !midiUnrouted.has(id)) {
+      midiUnrouted.add(id);
+      rslog('midi', 'message arrived on a port with no role assigned — pick it in a device picker:', id);
+    }
   };
 }
 // rewire EVERY live port at once (a port changing roles must not unhook another
@@ -1754,6 +2428,7 @@ function onJitTrigger(e) {
   const st = e.data[0];
   const hi = st & 0xf0;
   const chan = st & 0x0f;
+  camTween = null; // the jump is the point: cancel any running view tween
   if (camJit.chan >= 0 && chan !== camJit.chan) return;
   if (hi !== 0x90 || (e.data[2] || 0) === 0) return;
   if (camCtl.type !== 'jitter') return; // the trigger only moves the view in jitter mode
@@ -1787,14 +2462,23 @@ function setJitRange(ax, v) {
 // assigns one per scene and the assignment is recalled on scene change
 function camSnapshot() {
   return {
-    on: camCtl.on, type: camCtl.type, speed: camCtl.speed, lens: camCtl.lens,
+    on: camCtl.on, type: camCtl.type, speed: camCtl.speed, lens: camCtl.lens, frame: camCtl.frame,
     jit: { dev: camJit.dev, ccDev: camJit.ccDev, chan: camJit.chan, ranges: { ...camJit.ranges }, ccs: { ...camJit.ccs } },
   };
 }
 function camApplyPreset(name) {
   const p = camPresets[name];
   if (!p) return;
-  camCtl.on = !!p.on; camCtl.type = p.type; camCtl.speed = p.speed; camCtl.lens = p.lens;
+  // mode params switch immediately, but the VIEW must not snap: a type change goes
+  // through the seamless type switch (anchor / absolute view carry-over) and the
+  // lens tweens — so recalling a per-scene preset on scene change eases
+  const typeChanged = !!p.type && p.type !== camCtl.type;
+  camCtl.on = !!p.on;
+  if (p.type) camCtl.type = p.type;
+  camCtl.speed = p.speed;
+  if (p.frame) camCtl.frame = p.frame; // the framing mode switch eases via the envelope + spring
+  if (typeof p.lens === 'number' && p.lens !== camCtl.lens) camTweenTo({ lens: p.lens }, 0.6);
+  if (typeChanged) camTypeSwitch();
   if (p.jit) {
     camJit.dev = p.jit.dev || '';
     camJit.ccDev = p.jit.ccDev || '';
@@ -1816,6 +2500,7 @@ function syncCamUI() {
   const co = document.getElementById('ccamon');
   if (co) co.classList.toggle('on', camCtl.on);
   set('ccamtype', camCtl.type); set('ccamspeed', camCtl.speed); set('ccamlens', camCtl.lens);
+  set('ccamframe', camCtl.frame);
   set('jdev', camJit.dev); set('jccdev', camJit.ccDev); set('jchan', String(camJit.chan));
   for (const ax of Object.keys(camJit.ranges)) {
     set('j' + ax, camJit.ranges[ax]);
@@ -1852,6 +2537,13 @@ function midiSetup() {
       sel.appendChild(o);
     });
     if (midiPortId && !live.some((p) => p.id === midiPortId)) {
+      // the device re-enumerated with a fresh id (re-plug): follow it by its saved
+      // name so the rotation role — and with it the scene triggers — never go
+      // silently dead
+      const byName = live.find((p) => p.name && p.name === midiName);
+      if (byName) midiPortId = byName.id;
+    }
+    if (midiPortId && !live.some((p) => p.id === midiPortId)) {
       const o = document.createElement('option');
       o.value = midiPortId;
       o.textContent = (midiName || midiPortId) + ' (unavailable)';
@@ -1862,9 +2554,15 @@ function midiSetup() {
     attachMidi(live);
     // jitter cam's device pickers (trigger + controller), fed the same list
     midiLive = live;
-    const fillJit = (id, cur) => {
+    const fillJit = (id, cur, name) => {
       const el = document.getElementById(id);
       if (!el) return;
+      // same name-follow as the rotation device: a re-plug must not silently kill
+      // the jitter trigger / controller roles
+      if (cur && !live.some((p) => p.id === cur) && name) {
+        const byName = live.find((p) => p.name && p.name === name);
+        if (byName) cur = byName.id;
+      }
       const jcur = el.value;
       el.innerHTML = '';
       const none = document.createElement('option'); none.value = ''; none.textContent = 'none';
@@ -1881,8 +2579,8 @@ function midiSetup() {
       }
       el.value = cur || (live.some((p) => p.id === jcur) ? jcur : '');
     };
-    fillJit('jdev', camJit.dev);
-    fillJit('jccdev', camJit.ccDev);
+    fillJit('jdev', camJit.dev, camJit.devName);
+    fillJit('jccdev', camJit.ccDev, camJit.ccDevName);
     attachJitMidi(live);
   };
   if (navigator.requestMIDIAccess) {
@@ -1956,10 +2654,13 @@ const ENTRIES = [
     } },
   { key: 'iii-abl', label: 'misaligned abliteration', indent: 1, anim: { mode: 'scale', speed: 40, amount: 15 }, build: (sd) => fit3(treeIII(sd), CAM_III, W, H, 60), build3: (sd) => ablSegs(sd) },
   { key: 'iii-slp', label: 'ungrokking sleeper agent', indent: 1, anim: { mode: 'off', speed: 0, amount: 0 }, build: (sd) => fit3(treeIII(sd), CAM_III, W, H, 60), build3: () => slpSegs() },
+  { key: 'iii-iv', label: 'iii → iv · deployment', indent: 1, anim: { mode: 'off', speed: 0, amount: 0 }, build: (sd) => fit3(treeIII(sd), CAM_III, W, H, 60), build3: () => depSegs() },
   // IV · deployment / degradation
-  { key: 'iv', label: 'iv · deployment', stub: true },
-  { key: 'iv-conf', label: 'vectorial confabulation', indent: 1, stub: true },
-  { key: 'iv-col', label: 'model collapse', indent: 1, stub: true },
+  // the deployment STATE: the settled end frame of the iii→iv transition — the same
+  // grid fully faded in, the sleeper coloured in the middle (depSegs at t=1)
+  { key: 'iv', label: 'iv · deployment', anim: { mode: 'off', speed: 0, amount: 0 }, build: (sd) => fit3(treeIII(sd), CAM_III, W, H, 60), build3: () => depSegs() },
+  { key: 'iv-conf', label: 'vectorial confabulation', indent: 1, anim: { mode: 'off', speed: 0, amount: 0 }, build: (sd) => fit3(treeIII(sd), CAM_III, W, H, 60), build3: () => vectSegs() },
+  { key: 'iv-col', label: 'model collapse', indent: 1, anim: { mode: 'off', speed: 0, amount: 0 }, build: (sd) => fit3(treeIII(sd), CAM_III, W, H, 60), build3: () => vectSegs() },
   // V · termination
   { key: 'v', label: 'v · termination', stub: true },
   { key: 'v-tag', label: 'synaptic tagging', indent: 1, stub: true },
@@ -2017,6 +2718,8 @@ function regen(sd, rest) {
   rotCtl.which = -1;
   abl = null; // the abl scene is rebuilt from the current view on every entry
   slp = null; // the slp scene copies the abl state on every entry
+  dep = null; // the deployment grid is rebuilt from the slp state on every entry
+  vect = null; // the confabulation scene rebuilds its tree on every entry
   canonIII = treeIIIWorld(seed); // the fit envelope's release target for iii
   const m = MOVEMENTS[movement];
   rslog('regen', 'seed=', sd, 'movement=', movement, 'rest=', !!rest);
@@ -2097,6 +2800,12 @@ function setup() {
   document.getElementById('save').onclick = saveSVG;
   document.getElementById('savejson').onclick = saveConfig;
   document.getElementById('loadjson').onclick = () => document.getElementById('jsonfile').click();
+  // manual end-state save: the scene the story would otherwise have to replay the
+  // triggers for (abl / slp / deployment); other scenes have nothing to save here
+  document.getElementById('snapbtn').onclick = () => {
+    const key = SNAP_KEY[movement];
+    if (!key || !snapSave(key)) rslog('save state: no scene state here');
+  };
   document.getElementById('jsonfile').onchange = (e) => {
     const f = e.target.files && e.target.files[0];
     if (!f) return;
@@ -2150,25 +2859,40 @@ function setup() {
   if (ap) ap.onchange = () => { ablPalette = ap.value; persist(); };
   const alw = document.getElementById('abllw');
   if (alw) alw.oninput = () => { ablDottedLW = +alw.value; persist(); };
+  // confabulation parameters: size / forks apply on the next rewrite, orientation,
+  // palette and grid size apply live
+  const vs = document.getElementById('vsize');
+  if (vs) vs.oninput = () => { vectCtl.size = +vs.value; persist(); };
+  const vf = document.getElementById('vforks');
+  if (vf) vf.oninput = () => { vectCtl.forks = +vf.value; persist(); };
+  const vb = document.getElementById('vbuild');
+  if (vb) vb.oninput = () => { vectCtl.build = +vb.value; persist(); };
+  const vg = document.getElementById('vgrid');
+  if (vg) vg.oninput = () => {
+    vectCtl.grid = +vg.value;
+    // a new lattice size invalidates the colonisation map: start over on it
+    if (vect) { vect.cells = gridLattice(vectCtl.grid); vect.N = vectCtl.grid; vectReset(); }
+    persist();
+  };
+  const vo = document.getElementById('vorient');
+  if (vo) vo.onchange = () => {
+    vectCtl.orient = vo.value;
+    if (vect && vect.raw) vect.tree = vectOrient(vect.raw, vectCtl.orient);
+    persist();
+  };
+  const vp = document.getElementById('vpalette');
+  if (vp) vp.onchange = () => { vectCtl.palette = vp.value; persist(); };
+  // model collapse buttons: fold one axis layer per press (X folds all at once)
+  ['x', 'y', 'z'].forEach((a) => {
+    const b = document.getElementById('col' + a);
+    if (b) b.onclick = () => { collapseAxis(a); syncColUI(); };
+  });
   midiSetup();
   const camSync = () => { applyCamFromDOM(); persist(); };
   let lastCamType = camCtl.type;
   const camTypeChanged = () => {
     applyCamFromDOM();
-    // seamless type switch: the new movement starts from the orientation the camera
-    // is actually at (camOri), so leaving/entering manual never jumps the viewpoint.
-    // manual keeps its absolute orientation; the automatic types carry it as an
-    // anchor and restart their delta phase so it begins exactly there.
-    if (camCtl.type === 'manual' || camCtl.type === 'jitter') {
-      // absolute-view modes pick up the orientation the camera is actually at; the
-      // zoom / pan stay where they are (they are persistent for every mode)
-      camM.yaw = camOriYaw; camM.pitch = camOriPitch;
-    } else {
-      const bp = basePose();
-      camAnchor.yaw = camOriYaw - bp.yaw;
-      camAnchor.pitch = camOriPitch - bp.pitch;
-      camPh = 0;
-    }
+    camTypeSwitch();
     lastCamType = camCtl.type;
     persist();
   };
@@ -2182,6 +2906,8 @@ function setup() {
     applyCamFromDOM(); persist(); redraw();
   };
   ['ccamtype'].forEach((id) => { const el = document.getElementById(id); if (el) { el.onchange = camTypeChanged; el.oninput = camTypeChanged; } });
+  const cf = document.getElementById('ccamframe');
+  if (cf) { cf.onchange = camSync; cf.oninput = camSync; }
   ['ccamspeed', 'ccamlens'].forEach((id) => { const el = document.getElementById(id); if (el) { el.onchange = camSync; el.oninput = camSync; } });
   // the camera config overlay: open / close (semi-transparent, so the cam stays
   // visible while configuring)
@@ -2226,9 +2952,21 @@ function setup() {
     if (b) b.onclick = () => { camJit.learn = camJit.learn === ax ? null : ax; syncCamUI(); };
   }
   const jdev = document.getElementById('jdev');
-  if (jdev) jdev.onchange = () => { camJit.dev = jdev.value; attachJitMidi(midiLive); persist(); };
+  if (jdev) jdev.onchange = () => {
+    camJit.dev = jdev.value;
+    const o = jdev.options[jdev.selectedIndex];
+    const txt = o ? o.textContent : '';
+    if (txt && !txt.endsWith(' (unavailable)')) camJit.devName = txt;
+    attachJitMidi(midiLive); persist();
+  };
   const jccdev = document.getElementById('jccdev');
-  if (jccdev) jccdev.onchange = () => { camJit.ccDev = jccdev.value; attachJitMidi(midiLive); persist(); };
+  if (jccdev) jccdev.onchange = () => {
+    camJit.ccDev = jccdev.value;
+    const o = jccdev.options[jccdev.selectedIndex];
+    const txt = o ? o.textContent : '';
+    if (txt && !txt.endsWith(' (unavailable)')) camJit.ccDevName = txt;
+    attachJitMidi(midiLive); persist();
+  };
   const jchan = document.getElementById('jchan');
   if (jchan) jchan.onchange = () => { camJit.chan = +jchan.value; persist(); };
   // global line width: a dedicated control present on every page; drawList uses it
@@ -2245,6 +2983,7 @@ function setup() {
     // manual camera gestures: left drag orbits, middle drag pans
     cvEl.addEventListener('pointerdown', (e) => {
       if (!(camCtl.on && camCtl.type === 'manual')) return;
+      camTween = null; // a manual gesture takes over from any running view tween
       camM.lx = e.clientX; camM.ly = e.clientY;
       if (e.button === 0) camM.drag = true;
       else if (e.button === 1) camM.pdrag = true;
@@ -2273,6 +3012,7 @@ function setup() {
     cvEl.addEventListener('wheel', (e) => {
       if (!(camCtl.on && camCtl.type === 'manual')) return;
       e.preventDefault();
+      camTween = null; // a manual gesture takes over from any running view tween
       if (e.ctrlKey || (Number.isInteger(e.deltaY) && Math.abs(e.deltaY) >= 50)) {
         camM.dolly = Math.max(0.2, Math.min(5, camM.dolly * Math.exp(-e.deltaY * 0.0015)));
       } else {
@@ -2297,8 +3037,6 @@ function setup() {
     const el = document.getElementById(id);
     if (el) { el.onchange = treeSync; el.oninput = treeSync; }
   });
-  const dbg = document.getElementById('dbg');
-  if (dbg) dbg.onchange = () => { dbgOn = dbg.checked; rslog('debug logging', dbgOn ? 'on' : 'off'); };
   const restored = restore();
   sel.value = movement;
   if (!restored) loadAnim(movement);
@@ -2372,9 +3110,11 @@ function applyCamFromDOM() {
   const ty = document.getElementById('ccamtype');
   const sp = document.getElementById('ccamspeed');
   const ln = document.getElementById('ccamlens');
+  const fr = document.getElementById('ccamframe');
   if (ty) camCtl.type = ty.value;
   if (sp) camCtl.speed = +sp.value;
   if (ln) camCtl.lens = +ln.value;
+  if (fr) camCtl.frame = fr.value;
   const b = document.getElementById('ccamon');
   if (b) b.classList.toggle('on', camCtl.on);
 }
@@ -2422,6 +3162,7 @@ function currentConfig() {
     midi: { id: midiPortId, name: midiName },
     rot: { speed: rotCtl.speed, attack: rotCtl.attack, decay: rotCtl.decay, sustain: rotCtl.sustain, release: rotCtl.release },
     abl: { split: ablSplit, palette: ablPalette, lw: ablDottedLW },
+    vect: { size: vectCtl.size, forks: vectCtl.forks, grid: vectCtl.grid, orient: vectCtl.orient, palette: vectCtl.palette, build: vectCtl.build },
     anim: {
       mode: document.getElementById('amode').value,
       tint: document.getElementById('tint').value,
@@ -2448,9 +3189,10 @@ function currentConfig() {
     },
     hue: { a: hueA, b: hueB },
     lw: globalLW,
-    cam: { on: camCtl.on, type: camCtl.type, speed: camCtl.speed, lens: camCtl.lens, trans: transCam, jit: { dev: camJit.dev, ccDev: camJit.ccDev, chan: camJit.chan, ranges: { ...camJit.ranges }, ccs: { ...camJit.ccs } } },
+    cam: { on: camCtl.on, type: camCtl.type, speed: camCtl.speed, lens: camCtl.lens, frame: camCtl.frame, trans: transCam, jit: { dev: camJit.dev, ccDev: camJit.ccDev, devName: camJit.devName, ccDevName: camJit.ccDevName, chan: camJit.chan, ranges: { ...camJit.ranges }, ccs: { ...camJit.ccs } } },
     camPresets,
     camScene,
+    snap: snapshots,
     tree: { speed: treeCtl.speed, size: treeCtl.size, mult: treeCtl.mult, complexity: treeCtl.complexity, collapse: treeCtl.collapse, grow: treeCtl.grow, palette: treeCtl.palette, dash: treeCtl.dash, polyN: treeCtl.polyN },
   };
 }
@@ -2467,6 +3209,20 @@ function saveConfig() {
   a.download = 'residual-stream-config.json';
   a.click();
   URL.revokeObjectURL(a.href);
+}
+
+// confabulation parameters: state + DOM in one place, used by both load paths
+function applyVectCfg(c) {
+  if (!c.vect) return;
+  ['size', 'forks', 'grid', 'build'].forEach((k) => { if (typeof c.vect[k] === 'number') vectCtl[k] = c.vect[k]; });
+  if (c.vect.orient) vectCtl.orient = c.vect.orient;
+  if (c.vect.palette) vectCtl.palette = c.vect.palette;
+  const setv = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+  setv('vsize', vectCtl.size); setv('vforks', vectCtl.forks); setv('vgrid', vectCtl.grid);
+  setv('vbuild', vectCtl.build);
+  setv('vorient', vectCtl.orient); setv('vpalette', vectCtl.palette);
+  // a loaded grid size invalidates the colonisation map: start over on the new lattice
+  if (vect && vect.N !== vectCtl.grid) { vect.cells = gridLattice(vectCtl.grid); vect.N = vectCtl.grid; vectReset(); }
 }
 
 // apply a loaded config object (used by "load json")
@@ -2500,6 +3256,8 @@ function applyConfig(c) {
       if (el) el.value = ablDottedLW;
     }
   }
+  applyVectCfg(c);
+  if (c.snap && typeof c.snap === 'object') snapshots = c.snap;
   if (c.anim) {
     if (c.anim.mode) document.getElementById('amode').value = c.anim.mode;
     if (c.anim.tint) document.getElementById('tint').value = c.anim.tint;
@@ -2544,10 +3302,13 @@ function applyCam(c) {
   if (c.type) { camCtl.type = c.type; const t = document.getElementById('ccamtype'); if (t) t.value = c.type; }
   if (typeof c.speed === 'number') { camCtl.speed = c.speed; const s = document.getElementById('ccamspeed'); if (s) s.value = c.speed; }
   if (typeof c.lens === 'number') { camCtl.lens = c.lens; const l = document.getElementById('ccamlens'); if (l) l.value = c.lens; }
+  if (c.frame) { camCtl.frame = c.frame; const fr = document.getElementById('ccamframe'); if (fr) fr.value = c.frame; }
   if (typeof c.trans === 'boolean') transCam = c.trans;
   if (c.jit) {
     camJit.dev = c.jit.dev || '';
     camJit.ccDev = c.jit.ccDev || '';
+    if (c.jit.devName) camJit.devName = c.jit.devName;
+    if (c.jit.ccDevName) camJit.ccDevName = c.jit.ccDevName;
     camJit.chan = typeof c.jit.chan === 'number' ? c.jit.chan : -1;
     if (c.jit.ranges) Object.assign(camJit.ranges, c.jit.ranges);
     if (c.jit.ccs) Object.assign(camJit.ccs, c.jit.ccs);
@@ -2582,7 +3343,14 @@ function restore() {
         const el = document.getElementById('ablpalette');
         if (el) el.value = ablPalette;
       }
+      if (typeof c.abl.lw === 'number') {
+        ablDottedLW = c.abl.lw;
+        const el = document.getElementById('abllw');
+        if (el) el.value = ablDottedLW;
+      }
     }
+    applyVectCfg(c);
+    if (c.snap && typeof c.snap === 'object') snapshots = c.snap;
     if (c.anim) {
       document.getElementById('amode').value = c.anim.mode;
       if (c.anim.tint) document.getElementById('tint').value = c.anim.tint;
@@ -2694,23 +3462,42 @@ function ambient(p, i, t) {
   // the tint / ink layers win when active, else per-segment colour and width
   // (e.g. the abl scene's dotted-part palette and its own linewidth) survive the
   // ambient rebuild
-  return { a, b, dash: p.dash, color: color || p.color || null, width: width != null ? width : p.width != null ? p.width : null };
+  // alpha passes through too: the deployment scene fades whole groups of segs
+  return { a, b, dash: p.dash, color: color || p.color || null, width: width != null ? width : p.width != null ? p.width : null, alpha: p.alpha != null ? p.alpha : null };
 }
 
 function drawList(list, animate) {
   if (!Array.isArray(list)) return;
   const t = millis() / 1000;
   stroke(0); strokeWeight(1);
-  list.forEach((p, i) => {
-    const q = animate ? ambient(p, i, t) : p;
-    if (q.dot) { fill(0); circle(q.dot[0], q.dot[1], 5); noFill(); return; }
-    drawingContext.setLineDash(Array.isArray(q.dash) ? q.dash : (q.dash ? [4, 6] : []));
-    drawingContext.strokeStyle = q.color || '#000';
-    drawingContext.lineWidth = q.width != null ? q.width : globalLW;
-    drawingContext.globalAlpha = q.alpha != null ? q.alpha : 1;
-    line(q.a[0], q.a[1], q.b[0], q.b[1]);
+  // one ambient pass, then batch consecutive segments that share a style into a
+  // single path: the deployment grid (512 copies × ~75 segs) strokes in a handful
+  // of calls instead of 38k
+  const L = [];
+  for (let i = 0; i < list.length; i++) {
+    const q = animate ? ambient(list[i], i, t) : list[i];
+    if (q.dot) { fill(0); circle(q.dot[0], q.dot[1], 5); noFill(); continue; }
+    L.push(q);
+  }
+  const sig = (p) => (p.color || '') + '|' + (Array.isArray(p.dash) ? p.dash.join(',') : p.dash ? 'd' : '') + '|' + (p.width == null ? '' : p.width) + '|' + (p.alpha == null ? '' : p.alpha);
+  let i = 0;
+  while (i < L.length) {
+    const s0 = sig(L[i]);
+    let j = i + 1;
+    while (j < L.length && sig(L[j]) === s0) j++;
+    drawingContext.setLineDash(Array.isArray(L[i].dash) ? L[i].dash : (L[i].dash ? [4, 6] : []));
+    drawingContext.strokeStyle = L[i].color || '#000';
+    drawingContext.lineWidth = L[i].width != null ? L[i].width : globalLW;
+    drawingContext.globalAlpha = L[i].alpha != null ? L[i].alpha : 1;
+    drawingContext.beginPath();
+    for (let k = i; k < j; k++) {
+      drawingContext.moveTo(L[k].a[0], L[k].a[1]);
+      drawingContext.lineTo(L[k].b[0], L[k].b[1]);
+    }
+    drawingContext.stroke();
     drawingContext.globalAlpha = 1;
-  });
+    i = j;
+  }
   drawingContext.setLineDash([]);
 }
 
@@ -2799,10 +3586,22 @@ function draw() {
       }
     }
   }
+  // deployment transition: others fade out, then the grid fades in; complete at t=1
+  if (movement === 'iii-iv' && dep) {
+    const was = dep.t;
+    dep.t = Math.min(1, dep.t + dt / DEP_DUR);
+    if (was < 1 && dep.t >= 1) { rslog('deployment complete'); snapSave('iv'); }
+  }
+  // confabulation: the ghost lattice fades in behind the tree, the old tree erases,
+  // the new one draws in segment by segment
+  if ((movement === 'iv-conf' || movement === 'iv-col') && vect) {
+    // the build slider is the draw-in time in seconds (0.5 fast · 8 slow)
+    vect.t = Math.min(1, vect.t + dt / vectCtl.build);
+  }
   // slp: the settle fade, then dotted → full; the sleeper cruises very fast
   if (movement === 'iii-slp' && slp) {
     slp.fadeT = Math.min(1, slp.fadeT + dt / SLP_FADE);
-    if (slp.fadeT >= 1) slp.solid = true;
+    if (slp.fadeT >= 1 && !slp.settled) { slp.settled = true; snapSave('iii-slp'); }
     if (slp.agentC >= 0 && slp.walk[slp.agentC]) {
       // per-frame speed jitter adds to the chaotic impression
       slpStep(slp, slp.walk[slp.agentC], SLP_SPEED * (0.7 + Math.random() * 0.6) * dt);
@@ -2828,15 +3627,7 @@ function draw() {
     _lastBranch = sig;
     rslog('draw branch', branch, 'movement=', movement, 't=', +tParam.toFixed(2), 'seqActive=', seqActive, 'camActive=', camActiveNow());
   }
-  // debug toggle: once a second, log the live tree's alive / fork / total counts
-  if (dbgOn && (movement === 'ii-int' || movement === 'ii-poly') && liveTree) {
-    const nowS = millis() / 1000;
-    if (nowS - dbgPrev > 1) {
-      dbgPrev = nowS;
-      const t = treeStats(liveTree);
-      rslog('tree', 'alive', t.alive, 'forks', t.forks, 'total', t.total, 'target', t.target);
-    }
-  }
+
   if (m.stub) {
     push();
     fill(0); noStroke(); textAlign(CENTER, CENTER); textSize(12);
@@ -2919,11 +3710,12 @@ function draw() {
   }
   let list;
   if (movement === 'ii-int' || movement === 'ii-poly') {
-    // the live 3D retreat/regrow tree: already projected through the orbit camera,
-    // so no extra camRender and no flat ambient here
+    // the live 3D retreat/regrow tree: already projected through the orbit camera.
+    // Ambient runs here too (same phase clock as ii) so the ii → ii-int hand-off
+    // keeps the same drift instead of stopping it dead at the cut
     if (!liveTree) liveTree = liveTreeMake(seed);
     list = liveTreeFrame(liveTree, dt);
-    drawList(list, false);
+    drawList(list, ambientOn());
     pop();
     return;
   }
@@ -2935,4 +3727,4 @@ function draw() {
   pop();
 }
 
-window.AlignmentTree = { MOVEMENTS, ORDER, regen, saveSVG, get prims() { return prims; }, get seed() { return seed; }, get movement() { return movement; }, get tParam() { return tParam; }, get rot() { return rotCtl.which; }, get rotAngles() { return rotAngles; }, get rotAxes() { return rotAxes; }, get rotVel() { return rotVel; }, get rotVoice() { return rotVoice; }, get camFit() { return camFitEnv.s; }, get camM() { return camM; }, get midi() { return { id: midiPortId, name: midiName }; }, get abl() { return abl; }, get ablPalette() { return ablPalette; }, get camJit() { return camJit; }, get camPresets() { return camPresets; }, get camScene() { return camScene; }, get camZoom() { return camM.dolly; }, get midiPorts() { return { rot: midiPort, jit: midiJitPort, cc: midiJitCcPort }; }, get slp() { return slp; } };
+window.AlignmentTree = { MOVEMENTS, ORDER, regen, saveSVG, get prims() { return prims; }, get seed() { return seed; }, get movement() { return movement; }, get tParam() { return tParam; }, get rot() { return rotCtl.which; }, get rotAngles() { return rotAngles; }, get rotAxes() { return rotAxes; }, get rotVel() { return rotVel; }, get rotVoice() { return rotVoice; }, get camFit() { return camFitEnv.s; }, get camM() { return camM; }, get midi() { return { id: midiPortId, name: midiName }; }, get abl() { return abl; }, get ablPalette() { return ablPalette; }, get camJit() { return camJit; }, get camPresets() { return camPresets; }, get camScene() { return camScene; }, get camZoom() { return camM.dolly; }, get midiPorts() { return { rot: midiPort, jit: midiJitPort, cc: midiJitCcPort }; }, get slp() { return slp; }, get dep() { return dep; }, get vect() { return vect; }, get vectCtl() { return vectCtl; }, get snapshots() { return snapshots; } };

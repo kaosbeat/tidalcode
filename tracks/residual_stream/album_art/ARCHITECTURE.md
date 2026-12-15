@@ -85,6 +85,30 @@ identical formula and seed, so the static figure and the live sketch match.
   the tangle's segment count and lerped.)
 - **State lives in module-level `let`s** (`seed`, `movement`, `prims`, `tParam`,
   `playing`, …); `regen(seed)` rebuilds, `draw()` renders, `saveSVG()` exports.
+- **Camera targets & framing modes.** `camCtl.frame` selects **wide** (fit the whole
+  content, re-centre on it with a decel/accel spring) or **close** (rest the camera
+  at ~6× the target radius, scale so the subject's radius spans ~80 % of the view —
+  from the REST distance, so the manual wheel still zooms — and follow the target
+  with a stiffened centre spring). Targets are per scene (`camTargetWorld`,
+  assignments agreed with the user): sleeper scene → the sleeper; deployment → the
+  highlighted copy, else the sleeper's cell; confabulation → the current
+  confabulated tree; abliteration → the moving parts; iii → the rotating branch; the
+  ii family → the live tree; default = the drawn content's centroid + extent. In
+  scenes where far context would sit behind the camera plane at close range (the
+  confabulation lattice), that context fades out via `camCloseMix`. The screen
+  centre is a critically damped spring (`camCenterCur`), so retargeting decelerates
+  then accelerates — no jerking; the fit envelope eases the scale in both modes.
+- **Phase end-state snapshots.** Scenes that continue their predecessor's state
+  (`slp` copies `abl`, `dep` copies `slp`, `conf` copies `dep`) auto-save a deep
+  clone of that state the moment the scene completes (`snapSave`: last graft detach
+  for abl, settle for slp, grid fill for deployment), and the top bar's **save
+  state** button saves the current scene's state on demand. Snapshots live in
+  `snapshots` (localStorage via `persist`, exported / imported with save / load
+  json). `navigate()` runs `snapUse(target)` before anything else: when the target's
+  prerequisite state is missing or unfinished and a snapshot exists, the deep-cloned
+  snapshot is restored (dep at `t = 1`, slp settled) — so dropdown jumps, a fast
+  `next` before the triggers arrived, or `prev` with nothing built never show an
+  unprocessed state.
 - **Expose for reuse.** `window.AlignmentTree = { MOVEMENTS, ORDER, regen,
   saveSVG, … }` so other sketches can drive it.
 - Same primitive shape `{a,b,dash,dot}` and same 1000×800 space as the generator.
@@ -343,6 +367,57 @@ contracted extent iv→v→vi.
   tree at that fork so it keeps crossing — and every note-on changes its colour
   (random hsl) and direction (`slpAgentTurn`: hop to the end of its current edge and
   take a random branch there). Note-offs do nothing.
+- **iii-iv · deployment** — a transition scene entered from iii-slp: the sleeper's
+  shape FREEZES where it stopped (`depInit` deep-copies the sleeper chunk's local
+  offsets) and becomes ONE of the grid elements — the inner cell nearest the middle
+  (`dep.sleeperI`), so the lattice origin (`dep.origin`) sits half a cell off the
+  frozen sleeper ("near" the middle, not pinned to it). The transition runs in two
+  beats over `DEP_DUR = 4 s`: first everything but the sleeper deconstructs (the slp
+  leftovers fade over `t / 0.35`), then the 8×8×8 grid (`DEP_N`) BUILDS UP — the
+  copies fill the lattice one by one in a random fill order (`dep.rank`,
+  Fisher-Yates, the sleeper's cell first), each popping in over a 0.08 window from
+  t=0.28 on. Note-ons hop the highlight **randomly** (never sequentially, never onto
+  the same cell twice in a row), so the close camera's target can jump across the
+  grid. The grid spacing derives from the shape's extent
+  (`spacing = r * 2.4`) and the base pose rests at `dist: 30000` — at a rest distance
+  near the tree's 200 the ~9000-unit-wide lattice put copies BEHIND the camera plane
+  (inverted, exploding streaks). Note-ons highlight one copy at a time (`dep.hi`
+  cycles, new random colour each). The scene is settled: ambient off (`ambientOn`
+  excludes the grid scenes) and the generic effect rows hidden (`syncTransUI`).
+  The `iv` registry entry IS that settled state (`build3: depSegs` at `t = 1`):
+  `navigate('iv')` keeps the transition's grid (highlight included) when arriving
+  from `iii-iv`, and settles at once when entered directly (a regen on `iv`
+  rebuilds it at its end frame instead of replaying the fade); the far base pose,
+  ambient-off, hidden effect rows and the note-on highlight all extend to `iv`.
+- **iv-conf · vectorial confabulation** — entered from deployment: the uncolonised
+  cells keep their sleeper copies as a faint ghost lattice (alpha → 0.1, tagged
+  `nofit` so `camRender`'s fit ignores them). The scene is a COLONISATION: every
+  note-on (`vectHop`) freezes the current tree into its cell (a colonised node),
+  picks a random **frontier** cell next to the colonised region (`vect.colonizedSet`
+  + 6-neighbour scan; any side of the frontier), colonises it and draws a new random
+  orthogonal tree (`vectMake` — axis-aligned segments, fork probability from the
+  complexity slider, segment budget = the sleeper shape's length × the size slider,
+  different seed every time) in segment by segment (0.45 s) over that cell's fading
+  sleeper copy; when no frontier is left (grid fully colonised) it replaces random
+  nodes instead. The camera's focus is the COLONISED part: in this scene the
+  centering bbox is the framing bbox (the colony), and `camTargetWorld` returns the
+  colony's centre of mass + covering radius, so close view keeps the colony at half
+  the screen and follows it as it grows and drifts; a scene cut restarts the fit
+  envelope's holdoff so the cut frame equals the previous scene's last frame before
+  the easing onto the colony framing begins. The orientation parameter rotates the
+  generated tree (which always grows up) so its root points up / down / left / right
+  / front / back (`vectOrient`: Rodrigues about cross(up, target), antipodal case a
+  Y-flip); palette and grid size apply live (a grid change resets the colonisation),
+  size / forks on the next hop. Controls live in `#vectgrp`; the generic effect rows
+  are hidden here too.
+  Camera: the **close** target is the CURRENT confabulated tree (`camTargetWorld`),
+  the wide focus stays the colony's centre of mass. Close framing rests the camera
+  at ~6× the target radius (eased, `camDistCur`) and scales so the subject's radius
+  spans ~80 % of the view — derived from the REST distance, so the manual wheel
+  (dolly) zooms beyond it instead of trading size against perspective; the lattice
+  and the colonised nodes fade out via `camCloseMix` (at close range the far cells
+  would sit behind the camera plane and streak), and the centre spring stiffens
+  (`om = 12`) so the target sits exactly at the canvas centre.
 - **i→ii** — three-phase attractor→settle→grow transition, each phase a labelled
   button group (`#trans .grp.ph`) with an active indicator dot; the phases that are
   not running are greyed out but stay clickable so their settings can still be
@@ -387,7 +462,8 @@ contracted extent iv→v→vi.
   live-tree fold (`buildMorphFromLive`, an approximate landing) is gone. Because the
   ii→iii arrival list (`staticPrims`) is iii's settled list (same geometry, same
   `CAM_III` pose), journeying ii→iii → iii is a no-op lerp: `next` never jumps.
-- **iv · v · vi** — registered slots in p5 (`ORDER`), not yet ported.
+- **iv · v · vi** — iv-conf is ported (above); v and vi remain registered slots in
+  p5 (`ORDER`), not yet ported.
 
 **Track placeholders.** Every album track has an indented placeholder entry under
 its movement in the p5 registry (like `i-expect` / `i-wrong` under `i`), so the
@@ -398,8 +474,9 @@ IV: vectorial confabulation · model collapse — V: synaptic tagging · neurona
 avalanche · criticality engram — VI: model soup · orphaned checkpoint · global
 ignition · maximum entropy · apophasis · omega point · expect experiment
 (reprise). The II track reuses its movement's geometry as a placeholder visual;
-III's `iii-abl` and `iii-slp` are full interactive scenes (above); IV–VI tracks are
-stubs ("slot registered, not yet ported") until ported.
+III's `iii-abl` and `iii-slp` are full interactive scenes (above); IV's `iv-conf` is
+a full interactive scene (above) while `iv-col` stays a stub; V–VI tracks are stubs
+("slot registered, not yet ported") until ported.
 
 ---
 
@@ -531,12 +608,34 @@ touching navigation, the camera, or transitions.
   default flat view; transitions show phase groups (1 attract / 2 settle / 3 grow)
   with an active indicator, inactive phases greyed but still clickable. Keep camera
   controls out of any phase that does not use a camera.
+- **Context geometry must not drive the camera fit.** The confabulation scene's
+  ghost lattice spans far beyond the framed tree; including it in `camRender`'s
+  bbox shrank the tree to a speck. Segments tagged `nofit` are skipped by the
+  FRAMING bbox (`bboxOf(segs, false)`), so the camera frames the content while the
+  context reads around it. The CENTERING bbox (`bboxOf(segs, true)`) still includes
+  context: centering on the tree instead shifted the whole lattice ~30 px at the
+  iv → iv-conf cut (the deployment scene centers on its grid). The converse rule
+  already holds for the deployment grid: its ~9000-unit span needs `dist: 30000`,
+  or copies land behind the camera plane and project as inverted streaks.
+- **`navigate()` must not reset camera state.** Resetting `camPh`, `camAnchor`,
+  `camFitEnv` or copying per-scene pose deltas all snapped the viewport at the cut.
+  The continuous design: the orbit phase, type anchor, manual view (`camM`) and fit
+  envelope persist across navigation; `camRender` eases the EFFECTIVE base pose
+  (`camPoseCur`, ~0.4 s) toward the movement's base pose; the fit envelope eases
+  scale; programmatic view sets tween (`camTweenTo` for preset lenses) or go through
+  `camTypeSwitch()`; a manual gesture cancels a running tween. Hand-off scenes carry
+  their story state (copies of `abl`/`slp`/`dep`) instead of pose deltas, and every
+  scene's first frame equals the previous scene's last frame plus the start of an
+  easing move — fades (deconstruct, ghost) are delayed a beat so frame 1 matches
+  exactly, and the sleeper enters at the colour and nearest-edge walk position it
+  had in the previous scene instead of a random one.
 
 ---
 
 ## 8. open questions / next steps
 
-- Port iv · v · vi into the registry (and decide their visual language).
+- Port v · vi into the registry (and decide their visual language); iv's deployment
+  and confabulation scenes are ported, model collapse is next.
 - ~~Decide whether iii should reuse the ii→iii transition's aligned embedding so
   `transition(t=1) → iii` is literally the same image plus dashes.~~ **Done:** the
   shared skeleton (`buildAlign`) makes iii and the ii→iii fold one topology; the

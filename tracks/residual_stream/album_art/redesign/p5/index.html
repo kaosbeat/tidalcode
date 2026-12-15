@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>residual stream · iii alignment · p5 live sketch</title>
+<title>residual stream · p5 live sketch</title>
 <link rel="stylesheet" href="style.css">
 <script src="https://cdn.jsdelivr.net/npm/p5@1.9.4/lib/p5.min.js"></script>
 </head>
@@ -18,10 +18,10 @@
     <button id="save">save svg</button>
     <button id="savejson">save json</button>
     <button id="loadjson">load json</button>
+    <button id="snapbtn" title="save the current scene's state as its phase end-state (localStorage + save json)">save state</button>
     <input id="jsonfile" type="file" accept="application/json" style="display:none">
     <label>speed <input id="aspeed" type="range" min="0" max="200" value="30"></label>
     <span id="seedout"></span>
-    <label>dbg <input id="dbg" type="checkbox"></label>
     <label>midi
       <select id="midi"><option value="">none</option></select>
     </label>
@@ -104,12 +104,14 @@
       <label>amount <input id="aamount" type="range" min="0" max="100" value="30"></label>
     </div>
     </div>
-    <div id="trans" style="display:none">
+    <div id="transplay" style="display:none">
       <div class="grp">
         <span class="glabel">play</span>
         <label>t <input id="t" type="range" min="0" max="100" value="0"></label>
         <button id="play">play</button>
       </div>
+    </div>
+    <div id="trans" style="display:none">
       <div class="grp ph" data-ph="1">
         <span class="glabel">phase 1 · attract</span><span class="phdot"></span>
         <label>gravity <input id="grav" type="range" min="20" max="300" value="120"></label>
@@ -221,6 +223,42 @@
         <label>dotted width <input id="abllw" type="range" min="0.25" max="4" step="0.05" value="1"></label>
       </div>
     </div>
+    <div id="vectgrp" style="display:none">
+      <div class="grp">
+        <span class="glabel">vectorial confabulation</span>
+        <label>size <input id="vsize" type="range" min="0.5" max="2" step="0.05" value="1"></label>
+        <label>forks <input id="vforks" type="range" min="1" max="6" step="1" value="3"></label>
+        <label>build <input id="vbuild" type="range" min="0.5" max="8" step="0.1" value="1" title="seconds a confabulated tree takes to draw in after a hop (0.5 fast · 8 slow)"></label>
+        <label>grid <input id="vgrid" type="range" min="2" max="12" step="1" value="8"></label>
+        <label>root
+          <select id="vorient">
+            <option value="up" selected>up</option>
+            <option value="down">down</option>
+            <option value="left">left</option>
+            <option value="right">right</option>
+            <option value="front">front</option>
+            <option value="back">back</option>
+          </select>
+        </label>
+        <label>palette
+          <select id="vpalette">
+            <option value="black">all black</option>
+            <option value="spectrum" selected>spectrum</option>
+            <option value="ice">ice</option>
+            <option value="ember">ember</option>
+          </select>
+        </label>
+      </div>
+    </div>
+    <div id="colgrp" style="display:none">
+      <div class="grp">
+        <span class="glabel">model collapse</span>
+        <button id="colz" class="camtoggle">collapse Z</button>
+        <button id="coly" class="camtoggle">collapse Y</button>
+        <button id="colx" class="camtoggle">collapse X</button>
+        <span id="colstat" class="glabel"></span>
+      </div>
+    </div>
     <div id="lwgrp">
       <div class="grp">
         <span class="glabel">line width</span>
@@ -252,6 +290,12 @@
             <option value="dolly">dolly · push / pull</option>
             <option value="manual">manual · drag orbit · wheel zoom · mid-drag pan</option>
             <option value="jitter">jitter · midi-triggered view jumps</option>
+          </select>
+        </label>
+        <label>framing
+          <select id="ccamframe">
+            <option value="wide" selected>wide · fit everything</option>
+            <option value="close">close · follow the target</option>
           </select>
         </label>
         <label>speed <input id="ccamspeed" type="range" min="0" max="200" value="30"></label>
