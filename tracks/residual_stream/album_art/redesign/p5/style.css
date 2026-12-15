@@ -56,3 +56,16 @@ body { display: flex; flex-direction: column; align-items: center; min-height: 1
 .grp input[type=range] { -webkit-appearance: none; appearance: none; width: 100px; height: 2px; background: #000; outline: none; }
 .grp input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 9px; height: 9px; background: #000; border: none; cursor: pointer; }
 .grp input[type=range]::-moz-range-thumb { width: 9px; height: 9px; background: #000; border: none; cursor: pointer; }
+
+/* dedicated camera group: always visible, one line of controls */
+#camgrp { display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
+  padding: 10px 16px; border-top: 1px solid #000; }
+
+/* phase groups carry an active indicator; inactive phases are greyed but stay
+   clickable so their settings can still be changed while another phase runs */
+.grp .phdot { width: 8px; height: 8px; border: 1px solid #000; border-radius: 50%;
+  display: inline-block; flex: none; }
+.grp.active .phdot { background: #000; }
+.grp.idle { opacity: 0.35; }
+.grp.idle:hover { opacity: 0.7; }
+.camtoggle.on { background: #000; color: #fff; }

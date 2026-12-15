@@ -105,27 +105,41 @@
         <span class="glabel">play</span>
         <label>t <input id="t" type="range" min="0" max="100" value="0"></label>
         <button id="play">play</button>
-        <button id="cam">cam</button>
       </div>
-      <div class="grp">
-        <span class="glabel">attract · phase 1</span>
+      <div class="grp ph" data-ph="1">
+        <span class="glabel">phase 1 · attract</span><span class="phdot"></span>
         <label>gravity <input id="grav" type="range" min="20" max="300" value="120"></label>
         <label>orbit <input id="orb" type="range" min="0" max="300" value="40"></label>
         <label>chaos <input id="chao" type="range" min="0" max="200" value="100"></label>
         <label>launch <input id="lnch" type="range" min="0" max="200" value="40"></label>
       </div>
-      <div class="grp">
-        <span class="glabel">settle</span>
+      <div class="grp ph" data-ph="2">
+        <span class="glabel">phase 2 · settle</span><span class="phdot"></span>
         <label>threshold <input id="setl" type="range" min="0" max="120" value="24"></label>
         <label>duration <input id="sdur" type="range" min="1" max="60" value="15"></label>
-      </div>
-      <div class="grp">
-        <span class="glabel">pause</span>
         <label>hold <input id="pause" type="range" min="0" max="40" value="8"></label>
+        <button id="tcam2" class="camtoggle">cam</button>
       </div>
-      <div class="grp">
-        <span class="glabel">grow · phase 2</span>
+      <div class="grp ph" data-ph="3">
+        <span class="glabel">phase 3 · grow</span><span class="phdot"></span>
         <label>duration <input id="gdur" type="range" min="1" max="120" value="20"></label>
+        <button id="tcam3" class="camtoggle">cam</button>
+      </div>
+    </div>
+    <div id="camgrp">
+      <div class="grp">
+        <span class="glabel">camera</span>
+        <button id="camon">cam</button>
+        <label>move
+          <select id="camtype">
+            <option value="orbit">orbit · circle the focus</option>
+            <option value="sway">sway · oscillate</option>
+            <option value="tumble">tumble · orbit + tilt</option>
+            <option value="dolly">dolly · push / pull</option>
+          </select>
+        </label>
+        <label>speed <input id="camspeed" type="range" min="0" max="200" value="30"></label>
+        <label>lens <input id="camlens" type="range" min="300" max="2000" value="900"></label>
       </div>
     </div>
   </div>

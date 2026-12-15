@@ -93,10 +93,14 @@ identical formula and seed, so the static figure and the live sketch match.
   than the drawing. Controls split by scope: the **top bar (`#ui`) is global** and
   always present (prev/next, movement, regen, seed, save); the **bottom panel
   (`#panel`) is contextual / local** — one row per effect (motion, tint, ink,
-  length, drift/speed/amount) plus a transition row (t, play, camera) that appears
-  only while a transition is active. During a transition the effect rows are
-  disabled (effects are not selectable) and the camera settings live in the bottom
-  row.
+  length, drift/speed/amount) shown for the settled movements, a set of phase
+  groups that appears only while a transition is active, and a **camera group
+  (`#camgrp`)** (on/off, movement type, speed, lens) shown only for the settled,
+  non-i-family movements (the i family keeps its default flat view; transitions use
+  their own dedicated cameras). During a transition the effect rows are disabled.
+  The camera re-projects the whole view around the content centroid
+  (`camRender`/`camPose`): flat fields are lifted to a z=0 plane so the camera
+  tilts/spins them, movements with a 3D builder (ii/iii) orbit their true geometry.
 
 ### 3.3 shared helpers (re-implement identically in both files)
 - `mulberry32(seed)` — the RNG.
@@ -147,31 +151,46 @@ contracted extent iv→v→vi.
   so a stale mode can never keep `draw()` in the wrong branch (which previously left
   the canvas blank when entering a morph mid-tween).
 - **ii · training** — free-direction stochastic tangle (organic, unaligned).
-- **iii · alignment** — orthogonal stochastic 3D tree, perspective camera; one
-  primary removed (dashed gap), one skewed out of line. Locked variant:
-  `yaw .2 · pitch .15 · skew .4 · skewP 2 · gapP 1`, seed 7.
-- **i→ii** — two-part attractor→grow transition (scrub + play, camera at bottom).
-  The ringed anomaly centres (seeds) are computed per seed, so they move on regen.
-  **part 1** a particle simulation: every element launches with a random x,y speed
-  and the seeds act as gravity centres (softened pull + tangential orbit + damping,
-  with a late gravity ramp), so elements swing, orbit and fall into the centres.
-  The transition row exposes `gravity`, `orbit`, `launch`, `threshold` (distance at
-  which an element counts as part of a seed), `pause` (hold on the seed stage
-  before growth) and `grow` (tree-growth rate). At the seed stage no element is
-  free-flying — a chaotic multielement cluster on the seeds. The **pause** is not a
-  frozen snapshot: it plays the *continuation* frames of the same simulation (pull
-  ramping past 1 with a steady convergence and no snap), so the residual orbit rings
-  keep tightening into tight, still-moving clusters. **pause** the camera zooms in
-  on the first seed from an angled vantage — landing on those living,
-  almost-collapsed seeds — while the other seeds' elements fade out of the scene. **part 2** the tree then grows **one branch at a time**
-  (depth-first: complete a branch, then the next) at `grow` × global speed, the
-  camera staying level and keeping the growing subtree framed as it eases out to
-  the whole tree. During the transition the effect rows are hidden and replaced by
-  these parameters; the global speed slider lives in the top bar. All transition
-  params persist in localStorage and export/import via save json / load json.
-- **ii→iii** — one topology, flat-2D ↔ 3D-aligned embeddings (scrub + play).
-  End frame is deliberately un-dashed; iii is that geometry *plus* the dashes.
+- **iii · alignment** — orthogonal stochastic 3D tree, rendered in true 3D with a
+  stronger perspective pose (`CAM_III = yaw .5 · pitch .3`) so its depth and
+  orthogonal axes read as 3D; one primary removed (dashed gap), one skewed out of
+  line. Locked variant: `skew .4 · skewP 2 · gapP 1`, seed 7.
+- **i→ii** — three-phase attractor→settle→grow transition, each phase a labelled
+  button group (`#trans .grp.ph`) with an active indicator dot; the phases that are
+  not running are greyed out but stay clickable so their settings can still be
+  changed mid-transition. **phase 1 · attract** exposes `gravity`, `orbit`,
+  `chaos`, `launch` (a particle simulation: elements launch with random x,y speed
+  and the seeds act as gravity centres). **phase 2 · settle** exposes `threshold`,
+  `duration`, `hold` plus a `cam` toggle (the angled zoom vantage on the first
+  seed). The pause is not a frozen snapshot: it plays the *continuation* frames of
+  the same simulation, so the residual rings keep tightening into tight, still-moving
+  clusters. **phase 3 · grow** exposes `duration` plus a `cam` toggle (a slow orbit
+  while growing); the tree grows **one branch at a time** (depth-first) rendered in
+  **true 3D** through the perspective camera, like ii training. The ringed anomaly
+  centres (seeds) are computed per seed, so they move on regen. During the
+  transition the effect rows are hidden and replaced by these phase groups; the
+  global speed slider lives in the top bar. All transition params persist in
+  localStorage and export/import via save json / load json. On `next` from the
+  completed grow, the grow's exact camera pose is copied into `ii` (`treeCam`), so
+  the hand-off view is identical (a direct cut, same geometry, no journey morph);
+  leaving `ii` clears the inherited pose.
+- **ii→iii** — the ii free tangle's branches rotate, **one at a time** (staggered
+  along the depth-first recursion order), from their free directions into the
+  orthogonal (iii) configuration, interpolated and projected in **true 3D**; at
+  t=1 it lands on exactly the iii base pose. End frame is deliberately un-dashed;
+  iii is that geometry *plus* the dashes.
 - **iv · v · vi** — registered slots in p5 (`ORDER`), not yet ported.
+
+**Track placeholders.** Every album track has an indented placeholder entry under
+its movement in the p5 registry (like `i-expect` / `i-wrong` under `i`), so the
+dropdown lists the whole album:
+I: expect experiment · wrong preset — II: exhibiting intelligence ·
+polysemanticity — III: misaligned abliteration · ungrokking sleeper agent —
+IV: vectorial confabulation · model collapse — V: synaptic tagging · neuronal
+avalanche · criticality engram — VI: model soup · orphaned checkpoint · global
+ignition · maximum entropy · apophasis · omega point · expect experiment
+(reprise). The II/III tracks reuse their movement's geometry as a placeholder
+visual; IV–VI tracks are stubs ("slot registered, not yet ported") until ported.
 
 ---
 
@@ -195,7 +214,50 @@ movements; keep the end frame consistent with the target movement's geometry.
 
 ---
 
-## 7. open questions / next steps
+## 7. pitfalls (hard-won rules — do not repeat)
+
+Each of these was a real shipped bug that had to be undone; keep the rule when
+touching navigation, the camera, or transitions.
+
+- **Never gate a camera on `seqActive`.** The global orbit camera (`camActiveNow`)
+  must exclude morph movements *by movement*, not by `seqActive`: the instant a
+  transition completes, `seqActive` flips false and a `seqActive`-based gate turns
+  the orbit cam ON, re-projecting the already-3D `fit3` grow output as a flat z=0
+  plane — the tree "flattens" exactly at t=1 while t=0.99 still looks 3D. Morph
+  transitions (i→ii, ii→iii) carry their own 3D cameras; the global cam must never
+  touch them.
+- **A shared pose for a hand-off.** The i→ii grow and `ii` must render at the same
+  camera pose (`CAM_TREE`), or the last grow frame and the next movement read as a
+  cut / flatten. Likewise ii→iii lands on exactly `CAM_III` (= the iii base pose).
+- **Bounded camera sway, never an unbounded orbit.** A continuously increasing yaw
+  eventually passes edge-on, which reads as "flat". Keep any orbiting camera within
+  a 3/4-view range (a bounded sine sway around the base pose).
+- **Don't freeze a transition on a static snapshot.** The i→ii pause plays
+  *continuation* frames of the same simulation (still moving, tightening) rather
+  than a frozen `endPos`, which read as a static image of loose stragglers.
+- **`navigate()` must clear every animation mode** (`tweenActive`, `fadeActive`,
+  `seqActive`, `journeyActive`, `trackAnim`) on each branch, and capture the tween
+  *source* before reassigning `movement`. A stale mode keeps `draw()` in the wrong
+  branch (blank canvas); a wrong source snaps back to the old field. Commit `prims`
+  to the target field when a tween completes.
+- **Don't name a global helper `log`.** `window.log` is a native binding; a
+  top-level `function log` is shadowed/clobbered so the calls silently do nothing.
+  Use a collision-free name (`rslog`) plus a `window.__rslog` buffer and
+  `window.__rspose` (live camera pose) when debugging.
+- **Never read absolute time for a toggleable camera.** Camera motion must be an
+  *accumulated* phase (`camPh`, `transPh`, `transRotCur`) that advances only while
+  the cam is on, applied as a delta on top of the movement's base pose. Then
+  toggling on starts from the current pose and toggling off freezes it — reading
+  `millis()` directly makes every toggle jump. The settled tree movements always
+  render through the camera (off = frozen offset) so the off/on views match.
+- **Phase-scoped controls.** The i family hides the camera group and keeps the
+  default flat view; transitions show phase groups (1 attract / 2 settle / 3 grow)
+  with an active indicator, inactive phases greyed but still clickable. Keep camera
+  controls out of any phase that does not use a camera.
+
+---
+
+## 8. open questions / next steps
 
 - Port iv · v · vi into the registry (and decide their visual language).
 - Decide whether iii should reuse the ii→iii transition's aligned embedding so

@@ -33,10 +33,19 @@ let hueA = 210, hueB = 20;
 let seq = null;
 let seqActive = false;
 let transPlaying = true;
-let camOn = false;
+let camCtl = { on: false, type: 'orbit', speed: 30, lens: 900, dist: 260 };
+let transCam = false; // transition camera: angled vantage in settle, orbit in grow
+let growPose = null; // last i→ii grow camera pose, copied into ii on the hand-off
+let treeCam = null; // {yaw,pitch} override for the ii / free-tangle view
+// accumulated camera phase: advances ONLY while the cam is on, so toggling starts
+// motion from the current pose and toggling off freezes it (no jumps). reset per
+// movement so each view begins at its base pose.
+let camPh = 0;
+let camPrev = 0;
+let transPh = 0; // accumulated phase for the transition cam (grow orbit)
+let transRotCur = 0; // current pause vantage angle (grows while cam on, freezes off)
 let cur3 = null;
 let morphSegs = [];
-let morphNorm = [];
 let itoII = { src: [], tgt: [] };
 let trackMorph = null;
 let trackAnim = false;
@@ -52,6 +61,20 @@ let tweenFrom = '';
 let tweenT = 0;
 let tweenActive = false;
 
+// ---- debug logging: trace scene changes / draw branches ----
+// toggle with window.rsLog(false). prints to the browser console.
+let LOG_ON = true;
+let _lastBranch = '';
+let _lastPhase = '';
+window.__rslog = [];
+function rslog(...a) {
+  if (!LOG_ON) return;
+  window.__rslog.push(a.map((x) => (typeof x === 'object' ? JSON.stringify(x) : String(x))).join(' '));
+  if (window.__rslog.length > 400) window.__rslog.shift();
+  console.log('[rs]', ...a);
+}
+window.rsLog = (v) => { LOG_ON = !!v; rslog('logging', LOG_ON ? 'on' : 'off'); };
+
 function mulberry32(a) {
   return function () {
     a |= 0; a = (a + 0x6d2b79f5) | 0;
@@ -65,6 +88,15 @@ const AX = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
 const rotY = (p, t) => [p[0] * Math.cos(t) - p[2] * Math.sin(t), p[1], p[0] * Math.sin(t) + p[2] * Math.cos(t)];
 const rotX = (p, t) => [p[0], p[1] * Math.cos(t) - p[2] * Math.sin(t), p[1] * Math.sin(t) + p[2] * Math.cos(t)];
 const CAM3 = { yaw: 0.2, pitch: 0.15, f: 900, dist: 200 };
+// a stronger 3D pose for the alignment tree so its depth / orthogonal axes read as
+// 3D (the ii→iii morph lands on exactly this pose at t=1)
+const CAM_III = { yaw: 0.5, pitch: 0.3, f: 900, dist: 200 };
+// shared clearly-3D pose for the free tangle: the i→ii grow ends on exactly this
+// pose so the hand-off to ii does not flatten, and ii reads as 3D on its own
+const CAM_TREE = { yaw: 0.6, pitch: 0.4, f: 900, dist: 240 };
+// the ii / free-tangle camera pose: the shared CAM_TREE, or the pose inherited
+// from the i→ii grow (treeCam) so the hand-off view is identical
+const treePose = () => (treeCam ? { ...CAM_TREE, yaw: treeCam.yaw, pitch: treeCam.pitch } : CAM_TREE);
 
 function project(p, cam = CAM3) {
   const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
@@ -87,6 +119,77 @@ function fit3(segs, cam, w, h, pad) {
     const a = project(sg.a, cam), b = project(sg.b, cam);
     return { a: [ox + a[0] * s, oy + a[1] * s], b: [ox + b[0] * s, oy + b[1] * s], dash: !!sg.dash };
   });
+}
+
+// ---- camera : an orbiting perspective camera around the focus object ----
+// when enabled the whole view is re-projected through a camera that circles the
+// content's centroid (the focus). 2D fields are lifted to a flat z=0 plane so the
+// camera tilts/spins them in 3D; movements with a 3D builder (ii/iii) orbit their
+// true 3D geometry. `speed` scales the orbit rate, `lens` is the focal length
+// (higher = flatter / more telephoto), `type` picks the movement path.
+// the movement's default camera pose (the pose the view rests at when the cam
+// offset is zero); the orbit cam adds a DELTA on top so toggling never jumps
+function basePose() {
+  if (movement === 'iii') return { ...CAM_III };
+  if (movement === 'ii') return { ...treePose() };
+  return { ...CAM3 };
+}
+
+// camera movement as a DELTA from the base pose, driven by the accumulated phase
+// (camPh). at camPh=0 every delta is 0, so enabling the cam starts exactly at the
+// current (base) pose and disabling freezes the delta where it is.
+function camDelta() {
+  const w = camPh * (camCtl.speed / 100);
+  if (camCtl.type === 'sway') return { dYaw: Math.sin(w * 0.6) * 0.7, dPitch: 0, dolly: 1 };
+  if (camCtl.type === 'tumble') return { dYaw: w * 0.6, dPitch: Math.sin(w * 0.45) * 0.55, dolly: 1 };
+  if (camCtl.type === 'dolly') return { dYaw: 0, dPitch: 0, dolly: 1 + Math.sin(w * 0.5) * 0.35 };
+  return { dYaw: w * 0.6, dPitch: 0, dolly: 1 }; // orbit
+}
+
+// rotate about the focus, then perspective-project with the lens; `scale` is the
+// rest-pose fit so the orbit keeps a stable size instead of auto-fitting each frame
+const camPt3 = (p, focus, pose, f, dist, scale, center) => {
+  let q = [p[0] - focus[0], p[1] - focus[1], (p[2] || 0) - (focus[2] || 0)];
+  q = rotX(rotY(q, pose.yaw), pose.pitch);
+  const d = f / (f + q[2] + dist);
+  return [center[0] + q[0] * d * scale, center[1] + q[1] * d * scale];
+};
+
+// the 3D world for the current view: true 3D geometry where available, else the
+// current 2D list lifted onto a flat plane (carrying its colour/width/alpha)
+function currentWorldSegs(list) {
+  const m = MOVEMENTS[movement];
+  if (!seqActive && !journeyActive && !tweenActive && !m.morph && !m.trackFrom && m.build3) return m.build3(seed);
+  return (Array.isArray(list) ? list : []).map((p) => ({ a: [p.a[0], p.a[1], 0], b: [p.b[0], p.b[1], 0], dash: p.dash, alpha: p.alpha, color: p.color, width: p.width }));
+}
+
+function camRender(segs3) {
+  if (!segs3.length) return [];
+  const base = basePose();
+  const d = camDelta();
+  const pose = { yaw: base.yaw + d.dYaw, pitch: base.pitch + d.dPitch, dolly: d.dolly };
+  const f = camCtl.lens; // default lens equals the base pose's focal length, so the
+  const dist = base.dist / pose.dolly; // rest pose (offset 0) matches the base view
+  let minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9, sx = 0, sy = 0, sz = 0, n = 0;
+  segs3.forEach((s) => {
+    [s.a, s.b].forEach((p) => {
+      minx = Math.min(minx, p[0]); maxx = Math.max(maxx, p[0]);
+      miny = Math.min(miny, p[1]); maxy = Math.max(maxy, p[1]);
+      sx += p[0]; sy += p[1]; sz += (p[2] || 0); n++;
+    });
+  });
+  // bbox centre (not centroid) so the rest pose frames the view the same way
+  // fit3 does, keeping the off/on views identical
+  const focus = [(minx + maxx) / 2, (miny + maxy) / 2, sz / n];
+  const pad = 60;
+  const fit = Math.min((W - 2 * pad) / ((maxx - minx) || 1), (H - 2 * pad) / ((maxy - miny) || 1));
+  const scale = fit * (f / (f + dist));
+  const center = [W / 2, H / 2];
+  return segs3.map((s) => ({
+    a: camPt3(s.a, focus, pose, f, dist, scale, center),
+    b: camPt3(s.b, focus, pose, f, dist, scale, center),
+    dash: s.dash, alpha: s.alpha, color: s.color, width: s.width,
+  }));
 }
 
 // ---- i · initialization : activation hatch ----
@@ -243,27 +346,23 @@ function buildMorph(sd) {
   return segs;
 }
 
-function prepMorph(segs) {
-  const bb = (pts) => {
-    let minx = 1e9, maxx = -1e9, miny = 1e9, maxy = -1e9;
-    pts.forEach(([x, y]) => { minx = Math.min(minx, x); maxx = Math.max(maxx, x); miny = Math.min(miny, y); maxy = Math.max(maxy, y); });
-    return { minx, maxx, miny, maxy };
-  };
-  const flatPts = [], alPts = [];
-  segs.forEach((s) => { flatPts.push(project(s.fa), project(s.fb)); alPts.push(project(s.aa), project(s.ab)); });
-  const bf = bb(flatPts), ba = bb(alPts);
-  const nf = (p, b) => [(p[0] - b.minx) / ((b.maxx - b.minx) || 1), (p[1] - b.miny) / ((b.maxy - b.miny) || 1)];
-  return segs.map((s) => ({
-    nfA: nf(project(s.fa), bf), nfB: nf(project(s.fb), bf),
-    naA: nf(project(s.aa), ba), naB: nf(project(s.ab), ba),
-  }));
-}
-
+// ii → iii : the free tangle's branches rotate, one at a time (depth-first), from
+// their free directions into the orthogonal (iii) configuration, in TRUE 3D. Each
+// seg eases free→aligned, staggered along the recursion order, then the whole set
+// is projected through the perspective camera so the alignment reads as a 3D move.
 function morphIII(t) {
-  const pad = 60;
-  const M = (n) => [pad + n[0] * (W - 2 * pad), pad + n[1] * (H - 2 * pad)];
-  const L = (a, b) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-  return morphNorm.map((s) => ({ a: M(L(s.nfA, s.naA)), b: M(L(s.nfB, s.naB)), dash: false }));
+  const segs = morphSegs;
+  const n = segs.length;
+  const STAG = 0.7; // fraction of t spent staggering the branches
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const s = segs[i];
+    const e = Math.max(0, Math.min(1, (t - (i / n) * STAG) / (1 - STAG)));
+    const ee = e * e * (3 - 2 * e);
+    const L = (a, b) => [a[0] + (b[0] - a[0]) * ee, a[1] + (b[1] - a[1]) * ee, a[2] + (b[2] - a[2]) * ee];
+    out.push({ a: L(s.fa, s.aa), b: L(s.fb, s.ab), dash: s.dash });
+  }
+  return fit3(out, { ...CAM3, yaw: CAM3.yaw + t * 0.3, pitch: CAM3.pitch + 0.15 }, W, H, 60);
 }
 
 // ---- i → ii transition : hatch field resampled into the free tangle ----
@@ -391,9 +490,10 @@ function buildItoII(sd) {
       pos[i][1] += (s[1] - pos[i][1]) * c;
     }
   }
-  // phase-2 tree, anchored so its root sits on the first seed; it grows branch by
-  // branch while the camera zooms in on the seed then back out over the whole tree.
-  const fitted = fit3(treeFreeII(sd), CAM3, W, H, 60);
+  // phase-2 tree: the raw 3D tangle (grown branch-by-branch in true 3D) plus the
+  // anchored 2D projection used for the pause vantage.
+  const tree3 = treeFreeII(sd);
+  const fitted = fit3(tree3, CAM3, W, H, 60);
   const root = fitted[0].a;
   const seed0 = seeds[0];
   const tree = fitted.map((p) => ({
@@ -411,7 +511,7 @@ function buildItoII(sd) {
   const is0 = seedOf.map((s) => s === seeds[0]);
   const rotV = 0.5; // interesting vantage angle held during the pause
   return {
-    A, seedOf, half, traj, seeds, tree, seed0, s0, s1, bcx, bcy, rotV, is0,
+    A, seedOf, half, traj, seeds, tree, tree3, seed0, s0, s1, bcx, bcy, rotV, is0,
     part1Len: K, holdFrom: K, holdLen: KP,
   };
 }
@@ -419,7 +519,9 @@ function buildItoII(sd) {
 function morphItoII(t) {
   const p1 = 0.5;
   const growStart = Math.min(0.98, p1 + pauseT);
-  const { seed0, is0, tree, s0, s1, rotV } = itoII;
+  const phase = t < p1 ? 'p1' : t < growStart ? 'pause' : 'grow';
+  if (phase !== _lastPhase) { _lastPhase = phase; rslog('itoII phase', phase, 't=', +t.toFixed(3), 'transCam=', transCam); }
+  const { seed0, is0, s0, rotV } = itoII;
   // part 1: the attractor condense (all five seed clusters visible)
   if (t < p1) {
     const u = t / p1;
@@ -442,7 +544,7 @@ function morphItoII(t) {
   if (t < growStart) {
     const up = (t - p1) / (growStart - p1 || 1);
     const s = 1 + (s0 - 1) * up;
-    const rot = rotV * up;
+    const rot = transRotCur; // accumulated vantage: grows while cam on, freezes off
     const f = up * (itoII.holdLen - 1);
     const i0 = itoII.holdFrom + Math.floor(f);
     const i1 = Math.min(itoII.holdFrom + itoII.holdLen - 1, i0 + 1);
@@ -455,29 +557,26 @@ function morphItoII(t) {
       return { a: [c[0] - 2, c[1] - 2], b: [c[0] + 2, c[1] + 2], dash: false, alpha: is0[i] ? 1 : 1 - up };
     });
   }
-  // part 2: grow ONE branch at a time (depth-first: complete a branch, then the
-  // next). The camera stays level and keeps the growing subtree centred/framed,
-  // easing from the zoomed seed out to the whole tree.
+  // part 2: grow ONE branch at a time (depth-first) in TRUE 3D: the raw 3D tangle
+  // is projected through the perspective camera each frame (like ii training), so
+  // the growth reads as a 3D tree, not a flat 2D projection. The `cam` toggle adds
+  // a slow orbit/tilt while growing.
   const u = (t - growStart) / (1 - growStart);
-  const k = Math.max(1, Math.floor(u * tree.length));
-  const grown = tree.slice(0, k);
-  let gminx = 1e9, gmaxx = -1e9, gminy = 1e9, gmaxy = -1e9;
-  grown.forEach((p) => {
-    gminx = Math.min(gminx, p.a[0], p.b[0]); gmaxx = Math.max(gmaxx, p.a[0], p.b[0]);
-    gminy = Math.min(gminy, p.a[1], p.b[1]); gmaxy = Math.max(gmaxy, p.a[1], p.b[1]);
-  });
-  // ease from the zoomed seed toward the full-tree scale, but never exceed what
-  // fits the grown subtree so it stays framed as it grows
-  const bw = (gmaxx - gminx) || 1, bh = (gmaxy - gminy) || 1;
-  const fit = Math.min((W - 80) / bw, (H - 80) / bh);
-  const s = Math.min(s0 + (s1 - s0) * u, fit);
-  const cx = W / 2 - ((gminx + gmaxx) / 2 - seed0[0]) * s;
-  const cy = H / 2 - ((gminy + gmaxy) / 2 - seed0[1]) * s;
-  return grown.map((p) => {
-    const a = camPt(p.a, s, seed0, 0, [cx, cy]);
-    const b = camPt(p.b, s, seed0, 0, [cx, cy]);
-    return { a, b, dash: p.dash };
-  });
+  const k = Math.max(1, Math.floor(u * itoII.tree3.length));
+  const grown = itoII.tree3.slice(0, k);
+  // base on the shared tree pose so the last grow frame equals ii's view (no
+  // flatten at the hand-off). The orbit is a BOUNDED sway around the tree pose
+  // (never swinging edge-on, which read as "flat") and keeps running after the
+  // transition completes so the end frame stays visibly 3D; the cam toggle adds
+  // a wider sweep on top.
+  const tt = millis() / 1000;
+  const sway = Math.sin(tt * 0.25) * 0.5 + Math.sin(tt * 0.11) * 0.25;
+  const orbit = sway + transPh * 0.6; // transPh accumulates only while the cam is on
+  const yaw = CAM_TREE.yaw + orbit;
+  const pitch = CAM_TREE.pitch + Math.sin(tt * 0.18) * 0.12 + (transCam ? Math.sin(u * 3.1) * 0.16 : 0);
+  growPose = { yaw, pitch }; // remembered so ii can inherit this exact view
+  window.__rspose = { phase: 'grow', t: +t.toFixed(2), yaw: +yaw.toFixed(2), pitch: +pitch.toFixed(2), n: grown.length };
+  return fit3(grown, { ...CAM_TREE, yaw, pitch }, W, H, 60);
 }
 
 function morphTrack(t) {
@@ -551,13 +650,30 @@ function navigate(target) {
   // draw() in the wrong branch and the canvas never reaches the new phase.
   tweenActive = false;
   fadeActive = false;
+  camPh = 0; // each movement starts at its base pose (no leftover orbit offset)
+  // leaving ii clears any inherited pose; entering ii from the i→ii grow copies
+  // the grow's exact camera pose (treeCam) so the view is identical across the
+  // hand-off (a direct cut — same geometry, no journey morph).
+  if (target !== 'ii') treeCam = null;
+  if (target === 'ii' && fromKey === 'i-ii' && growPose) {
+    treeCam = { ...growPose };
+    prims = m.build(seed);
+    cur3 = m.build3 ? m.build3(seed) : null;
+    seqActive = false;
+    journeyActive = false;
+    trackAnim = false;
+    rslog('navigate hand-off i-ii -> ii, treeCam=', { yaw: +treeCam.yaw.toFixed(2), pitch: +treeCam.pitch.toFixed(2) });
+    syncTransUI();
+    redraw();
+    return;
+  }
   if (m.morph) {
     // the i→ii attractor starts from the wrong-preset field, so the pre-lerp
     // target is i-wrong (not base i) — entering from wrong preset goes straight
     // into the attractor without resetting the state.
     const src = m.morph === 'i-ii' ? 'i-wrong' : 'ii';
-    if (m.morph === 'i-ii') { itoII = m.build(seed); cur3 = null; }
-    else { morphSegs = m.build(seed); morphNorm = prepMorph(morphSegs); cur3 = null; }
+    if (m.morph === 'i-ii') { itoII = m.build(seed); cur3 = null; transPh = 0; transRotCur = 0; }
+    else { morphSegs = m.build(seed); cur3 = null; }
     const steps = [];
     if (cur.key !== src) steps.push({ kind: 'lerp', a: cur.build ? resample(cur.build(seed), JN) : [], b: resample(MOVEMENTS[src].build(seed), JN) });
     steps.push({ kind: 'trans' });
@@ -591,6 +707,9 @@ function navigate(target) {
     seqActive = false;
     trackAnim = false;
   }
+  rslog('navigate', fromKey, '->', target,
+    'mode=', m.morph ? 'morph' : (HATCH_KEYS.has(fromKey) || m.trackFrom) ? 'tween' : 'journey',
+    'seqActive=', seqActive, 'tweenActive=', tweenActive, 'journeyActive=', journeyActive);
   syncTransUI();
   redraw();
 }
@@ -607,24 +726,79 @@ function syncTransUI() {
   if (fx) fx.style.display = morph ? 'none' : 'flex';
   const tr = document.getElementById('trans');
   if (tr) tr.style.display = morph ? 'flex' : 'none';
+  // the orbit-camera group is a view control for the settled movements only: not
+  // needed during the i family (the view stays at its default flat pose) and not
+  // while a morph transition runs (it has its own dedicated camera)
+  const cg = document.getElementById('camgrp');
+  if (cg) cg.style.display = (morph || HATCH_KEYS.has(movement)) ? 'none' : 'flex';
   const pb = document.getElementById('play');
   if (pb) pb.textContent = transPlaying ? 'pause' : 'play';
+  syncPhaseUI();
 }
+
+// light the indicator of the transition phase that is active right now and grey
+// (but keep clickable) the phases that are not, so it is clear which controls are
+// in play. phases: 1 attract (t<p1) · 2 settle/pause · 3 grow.
+function syncPhaseUI() {
+  const p1 = 0.5;
+  const growStart = Math.min(0.98, p1 + pauseT);
+  const active = tParam < p1 ? 1 : tParam < growStart ? 2 : 3;
+  document.querySelectorAll('#trans .grp.ph').forEach((g) => {
+    const on = +g.dataset.ph === active;
+    g.classList.toggle('active', on);
+    g.classList.toggle('idle', !on);
+  });
+  ['tcam2', 'tcam3'].forEach((id) => {
+    const b = document.getElementById(id);
+    if (b) b.classList.toggle('on', transCam);
+  });
+}
+
+// the orbit camera only applies to settled, non-i-family views. Morph movements
+// (i→ii / ii→iii) are excluded entirely: they carry their own 3D cameras, and
+// letting the global orbit cam re-project their already-projected output as a flat
+// z=0 plane flattened the tree the moment a transition completed.
+// the settled tree movements (ii/iii/…) always render through the camera so the
+// view is identical whether the cam is off (frozen offset) or on (moving) — no
+// jump on toggle. i-family and morph movements keep their own views/cameras.
+const camActiveNow = () => !HATCH_KEYS.has(movement) && !MOVEMENTS[movement].morph && !MOVEMENTS[movement].stub;
 
 // ordered album sequence. movements are selectable base views; tracks are
 // indented subsections that animate in from their movement base (trackFrom);
 // transitions are greyed and are a phase you move to on command.
 const ENTRIES = [
+  // I · initialization / preset
   { key: 'i', label: 'i · initialization', anim: { mode: 'rot', speed: 30, amount: 10 }, build: (sd) => hatch(sd, HATCH_INIT) },
   { key: 'i-expect', label: 'expect experiment', indent: 1, trackFrom: 'i', anim: { mode: 'rot', speed: 30, amount: 10 }, build: (sd) => hatch(sd, HATCH_CLEAN) },
   { key: 'i-wrong', label: 'wrong preset', indent: 1, trackFrom: 'i', anim: { mode: 'chaos', speed: 50, amount: 15 }, build: (sd) => hatch(sd, HATCH_WRONG) },
   { key: 'i-ii', label: 'i → ii', grey: 1, morph: 'i-ii', anim: { mode: 'rot', speed: 20, amount: 5 }, build: (sd) => buildItoII(sd) },
-  { key: 'ii', label: 'ii · training', anim: { mode: 'xy', speed: 30, amount: 30 }, build: (sd) => fit3(treeFreeII(sd), CAM3, W, H, 60), build3: (sd) => treeFreeII(sd) },
+  // II · training / emergence
+  { key: 'ii', label: 'ii · training', anim: { mode: 'xy', speed: 30, amount: 30 }, build: (sd) => fit3(treeFreeII(sd), treePose(), W, H, 60), build3: (sd) => treeFreeII(sd) },
+  { key: 'ii-int', label: 'exhibiting intelligence', indent: 1, trackFrom: 'ii', anim: { mode: 'xy', speed: 30, amount: 30 }, build: (sd) => fit3(treeFreeII(sd), treePose(), W, H, 60) },
+  { key: 'ii-poly', label: 'polysemanticity', indent: 1, trackFrom: 'ii', anim: { mode: 'spin', speed: 30, amount: 25 }, build: (sd) => fit3(treeFreeII(sd), treePose(), W, H, 60) },
   { key: 'ii-iii', label: 'ii → iii', grey: 1, morph: 'iii', anim: { mode: 'rot', speed: 20, amount: 5 }, build: (sd) => buildMorph(sd) },
-  { key: 'iii', label: 'iii · alignment', anim: { mode: 'scale', speed: 40, amount: 15 }, build: (sd) => fit3(treeIII(sd), CAM3, W, H, 60), build3: (sd) => treeIII(sd) },
+  // III · alignment / intervention
+  { key: 'iii', label: 'iii · alignment', anim: { mode: 'scale', speed: 40, amount: 15 }, build: (sd) => fit3(treeIII(sd), CAM_III, W, H, 60), build3: (sd) => treeIII(sd) },
+  { key: 'iii-abl', label: 'misaligned abliteration', indent: 1, trackFrom: 'iii', anim: { mode: 'scale', speed: 40, amount: 15 }, build: (sd) => fit3(treeIII(sd), CAM_III, W, H, 60) },
+  { key: 'iii-slp', label: 'ungrokking sleeper agent', indent: 1, trackFrom: 'iii', anim: { mode: 'rot', speed: 25, amount: 20 }, build: (sd) => fit3(treeIII(sd), CAM_III, W, H, 60) },
+  // IV · deployment / degradation
   { key: 'iv', label: 'iv · deployment', stub: true },
+  { key: 'iv-conf', label: 'vectorial confabulation', indent: 1, stub: true },
+  { key: 'iv-col', label: 'model collapse', indent: 1, stub: true },
+  // V · termination
   { key: 'v', label: 'v · termination', stub: true },
+  { key: 'v-tag', label: 'synaptic tagging', indent: 1, stub: true },
+  { key: 'v-av', label: 'neuronal avalanche', indent: 1, stub: true },
+  { key: 'v-eng', label: 'criticality engram', indent: 1, stub: true },
+  // VI · epoch / apophasis
   { key: 'vi', label: 'vi · epoch', stub: true },
+  { key: 'vi-soup', label: 'model soup', indent: 1, stub: true },
+  { key: 'vi-ckpt', label: 'orphaned checkpoint', indent: 1, stub: true },
+  { key: 'vi-ign', label: 'global ignition', indent: 1, stub: true },
+  { key: 'vi-ent', label: 'maximum entropy', indent: 1, stub: true },
+  { key: 'vi-apo', label: 'apophasis', indent: 1, stub: true },
+  { key: 'vi-omega', label: 'omega point', indent: 1, stub: true },
+  { key: 'vi-rep', label: 'expect experiment (reprise)', indent: 1, stub: true },
 ];
 
 const ORDER = ENTRIES.map((e) => e.key);
@@ -643,19 +817,26 @@ function transitionList() {
 function currentList() {
   if (seqActive && seq) {
     const st = seq.steps[seq.idx];
-    if (st.kind === 'lerp') return lerpList(st.a, st.b, seq.t);
-    return transitionList();
+    if (st.kind === 'lerp') return _logList('lerp', lerpList(st.a, st.b, seq.t));
+    return _logList('trans', transitionList());
   }
   const m = MOVEMENTS[movement];
   if (m.stub) return null;
-  if (m.trackFrom && trackAnim && trackMorph) return morphTrack(tParam);
-  if (m.morph) return transitionList();
-  return prims;
+  if (m.trackFrom && trackAnim && trackMorph) return _logList('trackMorph', morphTrack(tParam));
+  if (m.morph) return _logList('transitionList', transitionList());
+  return _logList('prims', prims);
 }
+let _lastSrc = '';
+function _logList(src, list) {
+  if (src !== _lastSrc || movement !== _lastSrcMove) { _lastSrc = src; _lastSrcMove = movement; rslog('list source', src, 'movement=', movement, 'n=', list ? list.length : 0); }
+  return list;
+}
+let _lastSrcMove = '';
 
 function regen(sd, rest) {
   seed = sd;
   const m = MOVEMENTS[movement];
+  rslog('regen', 'seed=', sd, 'movement=', movement, 'rest=', !!rest);
   cur3 = m.build3 ? m.build3(seed) : null;
   trackAnim = false;
   if (m.trackFrom) {
@@ -665,7 +846,7 @@ function regen(sd, rest) {
     tParam = rest ? 1 : 0;
     trackAnim = !rest;
     prims = m.build(seed);
-  } else if (m.morph === 'iii') { morphSegs = m.build(seed); morphNorm = prepMorph(morphSegs); if (rest) tParam = 1; prims = []; }
+  } else if (m.morph === 'iii') { morphSegs = m.build(seed); if (rest) tParam = 1; prims = []; }
   else if (m.morph === 'i-ii') { itoII = m.build(seed); if (rest) tParam = 1; prims = []; }
   else { prims = m.stub ? [] : m.build(seed); }
   redraw();
@@ -751,19 +932,28 @@ function setup() {
     if (!seqActive && MOVEMENTS[movement].morph) { seq = { steps: [{ kind: 'trans' }], idx: 0 }; seqActive = true; }
   };
   const tIn = document.getElementById('t');
-  if (tIn) tIn.oninput = () => { transPlaying = false; tParam = tIn.value / 100; ensureTrans(); syncTransUI(); redraw(); };
+  if (tIn) tIn.oninput = () => { transPlaying = false; tParam = tIn.value / 100; rslog('t slider', tParam, 'movement=', movement, 'seqActive=', seqActive); ensureTrans(); syncTransUI(); redraw(); };
   const pb = document.getElementById('play');
-  if (pb) pb.onclick = () => { if (tParam >= 1) tParam = 0; transPlaying = !transPlaying; ensureTrans(); syncTransUI(); redraw(); };
-  const cb = document.getElementById('cam');
-  if (cb) cb.onclick = () => {
-    camOn = !camOn;
-    cb.style.background = camOn ? '#000' : '#fff';
-    cb.style.color = camOn ? '#fff' : '#000';
-  };
+  if (pb) pb.onclick = () => { if (tParam >= 1) tParam = 0; transPlaying = !transPlaying; rslog('play toggle', transPlaying, 'tParam=', tParam); ensureTrans(); syncTransUI(); redraw(); };
+  const camSync = () => { applyCamFromDOM(); persist(); };
+  const cob = document.getElementById('camon');
+  if (cob) cob.onclick = () => { camCtl.on = !camCtl.on; applyCamFromDOM(); persist(); redraw(); };
+  ['camtype', 'camspeed', 'camlens'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) { el.onchange = camSync; el.oninput = camSync; }
+  });
+  // the transition cam toggle (settle vantage + grow orbit); both phase buttons
+  // drive the same flag
+  ['tcam2', 'tcam3'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.onclick = () => { transCam = !transCam; applyTransCam(); persist(); };
+  });
   const restored = restore();
   sel.value = movement;
   if (!restored) loadAnim(movement);
   applyAnimFromDOM();
+  applyCamFromDOM();
+  applyTransCam();
   regen(seed);
   layout();
   setTimeout(layout, 120);
@@ -823,6 +1013,26 @@ function updateHueBar() {
   if (bar) bar.style.background = `linear-gradient(90deg, hsl(${hueA},80%,45%), hsl(${hueB},80%,45%))`;
 }
 
+// read the camera group controls into camCtl and reflect the on/off state
+function applyCamFromDOM() {
+  const ty = document.getElementById('camtype');
+  const sp = document.getElementById('camspeed');
+  const ln = document.getElementById('camlens');
+  if (ty) camCtl.type = ty.value;
+  if (sp) camCtl.speed = +sp.value;
+  if (ln) camCtl.lens = +ln.value;
+  const b = document.getElementById('camon');
+  if (b) { b.style.background = camCtl.on ? '#000' : '#fff'; b.style.color = camCtl.on ? '#fff' : '#000'; }
+}
+
+// reflect the transition-cam flag on both phase cam buttons
+function applyTransCam() {
+  ['tcam2', 'tcam3'].forEach((id) => {
+    const b = document.getElementById(id);
+    if (b) b.classList.toggle('on', transCam);
+  });
+}
+
 function currentConfig() {
   return {
     v: 1,
@@ -853,6 +1063,7 @@ function currentConfig() {
       settleDur: +document.getElementById('sdur').value,
     },
     hue: { a: hueA, b: hueB },
+    cam: { on: camCtl.on, type: camCtl.type, speed: camCtl.speed, lens: camCtl.lens, trans: transCam },
   };
 }
 
@@ -885,20 +1096,34 @@ function applyConfig(c) {
   if (c.trans) {
     document.getElementById('grav').value = c.trans.gravity * 100;
     document.getElementById('orb').value = c.trans.orbit * 100;
+    document.getElementById('chao').value = c.trans.chaos * 100;
     document.getElementById('lnch').value = c.trans.launch * 100;
     document.getElementById('setl').value = c.trans.settle;
     document.getElementById('pause').value = c.trans.pause * 100;
-    document.getElementById('grow').value = c.trans.grow * 100;
+    document.getElementById('gdur').value = c.trans.growDur;
+    document.getElementById('sdur').value = c.trans.settleDur;
   }
   if (c.hue) {
     document.getElementById('huea').value = c.hue.a;
     document.getElementById('hueb').value = c.hue.b;
   }
+  if (c.cam) applyCam(c.cam);
   document.getElementById('movement').value = movement;
   applyAnimFromDOM();
+  applyCamFromDOM();
+  applyTransCam();
   regen(seed);
   syncTransUI();
   layout();
+}
+
+// set the camera group DOM from a config object
+function applyCam(c) {
+  if (typeof c.on === 'boolean') camCtl.on = c.on;
+  if (c.type) { camCtl.type = c.type; const t = document.getElementById('camtype'); if (t) t.value = c.type; }
+  if (typeof c.speed === 'number') { camCtl.speed = c.speed; const s = document.getElementById('camspeed'); if (s) s.value = c.speed; }
+  if (typeof c.lens === 'number') { camCtl.lens = c.lens; const l = document.getElementById('camlens'); if (l) l.value = c.lens; }
+  if (typeof c.trans === 'boolean') transCam = c.trans;
 }
 
 function restore() {
@@ -935,6 +1160,7 @@ function restore() {
       document.getElementById('huea').value = c.hue.a;
       document.getElementById('hueb').value = c.hue.b;
     }
+    if (c.cam) applyCam(c.cam);
     return true;
   } catch (e) { return false; }
 }
@@ -1022,10 +1248,32 @@ function drawList(list, animate) {
 }
 
 function draw() {
+  // advance the accumulated camera phases ONLY while their cam is on, so toggling
+  // starts from / freezes at the current pose (no jumps)
+  const nowS = millis() / 1000;
+  const dt = Math.min(0.1, Math.max(0, nowS - camPrev));
+  camPrev = nowS;
+  if (camCtl.on) camPh += dt;
+  if (MOVEMENTS[movement].morph === 'i-ii') {
+    const gs = Math.min(0.98, 0.5 + pauseT);
+    if (transCam) {
+      transPh += dt;
+      if (tParam >= 0.5 && tParam < gs) transRotCur = Math.min(0.5, transRotCur + dt * 0.5);
+    }
+  }
   background(255);
   push();
   translate(0, (W - H) / 2); // letterbox the 1000x800 art into the square window
   const m = MOVEMENTS[movement];
+  // log only when the draw branch / movement / seq step changes (not every frame)
+  const branch = m.stub ? 'stub' : tweenActive ? 'tween' : fadeActive ? 'fade'
+    : seqActive ? 'seq:' + (seq ? seq.steps[seq.idx].kind : '?') + '#' + (seq ? seq.idx : -1)
+      : journeyActive ? 'journey' : 'main';
+  const sig = branch + '|' + movement + '|' + (seq ? seq.idx : -1);
+  if (sig !== _lastBranch) {
+    _lastBranch = sig;
+    rslog('draw branch', branch, 'movement=', movement, 't=', +tParam.toFixed(2), 'seqActive=', seqActive, 'camActive=', camActiveNow());
+  }
   if (m.stub) {
     push();
     fill(0); noStroke(); textAlign(CENTER, CENTER); textSize(12);
@@ -1036,7 +1284,9 @@ function draw() {
   }
   if (tweenActive) {
     // per-element rotation tween into the target field; ambient keeps running
-    drawList(trackTweenList(easeInOut(tweenT)), true);
+    let tl = trackTweenList(easeInOut(tweenT));
+    if (camActiveNow()) tl = camRender(currentWorldSegs(tl));
+    drawList(tl, true);
     tweenT = Math.min(1, tweenT + 0.01 * animSpeed);
     if (tweenT >= 1) {
       tweenActive = false;
@@ -1065,7 +1315,7 @@ function draw() {
     const st = seq.steps[seq.idx];
     if (st.kind === 'lerp') {
       seq.t += 0.03;
-      if (seq.t >= 1) { seq.idx++; seq.t = 0; if (seq.idx >= seq.steps.length) { seqActive = false; seq = null; } }
+      if (seq.t >= 1) { seq.idx++; seq.t = 0; if (seq.idx >= seq.steps.length) { rslog('seq: all steps done'); seqActive = false; seq = null; } }
     } else {
       // part 1 + pause run at the direct settle duration (seconds); part 2 growth
       // follows the global speed slider scaled by the grow slider
@@ -1079,7 +1329,8 @@ function draw() {
       }
       const tIn = document.getElementById('t');
       if (tIn) tIn.value = Math.round(tParam * 100);
-      if (tParam >= 1 && !transPlaying) { seqActive = false; seq = null; }
+      syncPhaseUI(); // keep the phase indicator in step with playback
+      if (tParam >= 1 && !transPlaying) { rslog('transition complete -> seq ends, movement stays', movement); seqActive = false; seq = null; }
     }
     drawList(currentList(), false);
     pop();
@@ -1104,7 +1355,8 @@ function draw() {
     if (tParam >= 1) trackAnim = false;
   }
   let list = currentList();
-  if (camOn && cur3) list = fit3(cur3, { ...CAM3, yaw: CAM3.yaw + Math.sin(millis() / 3000) * 0.4 }, W, H, 60);
+  // the camera re-projects the whole view around the focus when enabled
+  if (camActiveNow() && Array.isArray(list)) list = camRender(currentWorldSegs(list));
   drawList(list, ambientOn());
   pop();
 }
