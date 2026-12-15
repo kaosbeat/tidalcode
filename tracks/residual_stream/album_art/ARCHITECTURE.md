@@ -151,6 +151,30 @@ contracted extent iv→v→vi.
   so a stale mode can never keep `draw()` in the wrong branch (which previously left
   the canvas blank when entering a morph mid-tween).
 - **ii · training** — free-direction stochastic tangle (organic, unaligned).
+- **ii-int · exhibiting intelligence** — a LIVE 3D tree: on a timer a random branch
+  retreats by the `retreat` depth — pruning **leaf-first**, removing a segment only
+     once it has no living children, so branches are never cut mid-way and never
+   orphaned; retreat is restricted to the **outer canopy** (depth ≥ 3) so the trunk /
+   mid skeleton is never eroded and the tree keeps its volume instead of collapsing
+   to a dot. The alive count is **recomputed from the array** each event (the
+    incremental counter can drift). It **regrows back up to the tree's target density** (the seed count,
+   checked against the total every step), with entry growth calls forced to **fork**
+   so regrown branches keep the tree's branching character. The tree stays balanced
+   and never depletes or degenerates into chains. It is constantly
+  changing. It SEEDS from the exact `ii` (training) 3D tangle (`treeFreeII`, parent
+  links from the growth joints) so it starts as the same model, and arriving from `ii`
+  copies ii's current camera view (`treeCam`) and renders through the same
+  `camRender` path, so the hand-off is seamless. Regrown branches continue the
+  treeFreeII **child formula** (jittered direction, `len*0.65..0.95`, roll-based child
+  count) from the parent's stored `dir`/`len`, so new growth reads as the same
+  bush / genus — only the randomness differs. Rendered in true 3D (never flat). Its
+  generic effect rows are hidden and replaced by a `#treegrp` control group
+  (speed, **retreat** = prune depth per event, complexity, collapse =
+  shrink/explode/fold, grow = burst/push/sprout); the camera group stays available.
+  The growth cap is on the **live** count (not the total incl. dead) and **scales
+  with the target** (`cap = target*1.15+50`), so neither piled-up dead segments nor a
+  large seed can block regrowth and drain the tree; a top-bar `dbg`
+  checkbox logs `alive / forks / total / target` once a second for debugging.
 - **iii · alignment** — orthogonal stochastic 3D tree, rendered in true 3D with a
   stronger perspective pose (`CAM_III = yaw .5 · pitch .3`) so its depth and
   orthogonal axes read as 3D; one primary removed (dashed gap), one skewed out of
@@ -244,6 +268,11 @@ touching navigation, the camera, or transitions.
   top-level `function log` is shadowed/clobbered so the calls silently do nothing.
   Use a collision-free name (`rslog`) plus a `window.__rslog` buffer and
   `window.__rspose` (live camera pose) when debugging.
+- **Never reassign a shared array that closures capture.** The live tree's pruning
+  must mutate `tree.segs` **in place** (`length = 0` + push), not `tree.segs = ...`:
+  the growth closure holds a reference to the original array, so reassigning orphans
+  it — regrowth then pushes into a dead array and the tree silently drains to nothing
+  even though the counters look balanced.
 - **Never read absolute time for a toggleable camera.** Camera motion must be an
   *accumulated* phase (`camPh`, `transPh`, `transRotCur`) that advances only while
   the cam is on, applied as a delta on top of the movement's base pose. Then

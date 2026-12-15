@@ -131,7 +131,7 @@ function fit3(segs, cam, w, h, pad) {
 // offset is zero); the orbit cam adds a DELTA on top so toggling never jumps
 function basePose() {
   if (movement === 'iii') return { ...CAM_III };
-  if (movement === 'ii') return { ...treePose() };
+  if (movement === 'ii' || movement === 'ii-int') return { ...treePose() };
   return { ...CAM3 };
 }
 
@@ -311,6 +311,191 @@ function treeIII(sd) {
     rec([0, 0, 0], AX[pi], base, o.energy);
   });
   return out;
+}
+
+// ---- live 3D tree (exhibiting intelligence) : branches retreat & regrow ----
+// a MUTABLE 3D tree; on a timer a random branch retreats 2-5 levels and a new
+// branch regrows from a leaf, so the tree is constantly changing. It is rendered
+// in TRUE 3D through the perspective camera (never the flat projection).
+let treeCtl = { speed: 40, size: 3, complexity: 3, collapse: 'shrink', grow: 'burst' };
+let liveTree = null;
+let dbgOn = false; // top-bar debug toggle: log live-tree stats to the console
+let dbgPrev = 0;
+
+const easeBurst = (g) => { const c = 1.7, t = g - 1; return 1 + (c + 1) * t * t * t + c * t * t; };
+const easeSprout = (g) => 1 - (1 - g) * (1 - g);
+const growEase = (g) => (treeCtl.grow === 'burst' ? easeBurst(g) : treeCtl.grow === 'sprout' ? easeSprout(g) : g);
+
+function liveTreeMake(sd) {
+  const rng = mulberry32(sd);
+  const segs = [];
+  const tree = { rng, segs, timer: 0, target: 0, alive: 0 };
+  // seed from the EXACT ii (training) 3D tangle; store dir/len so regrowth can
+  // continue with the SAME morphology formula (treeFreeII), only from a new seed,
+  // so new branches read as the same bush / genus
+  const key = (p) => p[0].toFixed(3) + ',' + p[1].toFixed(3) + ',' + p[2].toFixed(3);
+  const base = treeFreeII(sd);
+  const idxOfB = new Map();
+  base.forEach((s, i) => { const k = key(s.b); if (!idxOfB.has(k)) idxOfB.set(k, i); });
+  base.forEach((s) => {
+    const pk = idxOfB.get(key(s.a));
+    const par = pk != null && pk < segs.length ? pk : -1;
+    const d = [s.b[0] - s.a[0], s.b[1] - s.a[1], s.b[2] - s.a[2]];
+    const m = Math.hypot(d[0], d[1], d[2]) || 1;
+    segs.push({ par, a: s.a, b: s.b, depth: par >= 0 ? segs[par].depth + 1 : 0, dir: [d[0] / m, d[1] / m, d[2] / m], len: m, g: 1, d: 0, die: false });
+  });
+  tree.target = segs.length;
+  tree.alive = segs.length;
+  // headroom above the target so regrowth can top the tree back up even for large
+  // seeds (a fixed cap would block regrowth and let the tree shrink)
+  tree.cap = Math.max(900, Math.ceil(segs.length * 1.15) + 50);
+  // grow a new branch continuing a parent's direction/length with the treeFreeII
+  // child formula. The cap is on the LIVE count (not the total incl. dead), so
+  // piled-up dead segments can never block regrowth and drain the tree.
+  const growFrom = (idx, energy, g, budget, fork) => {
+    const s = segs[idx];
+    if (energy <= 0 || tree.alive >= tree.cap || (budget && budget.left <= 0)) return;
+    const roll = rng();
+    let n = 0;
+    if (roll < 0.1) n = 0; else if (roll < 0.4) n = 1; else if (roll < 0.7) n = 2; else if (roll < 0.9) n = 3; else n = 4;
+    // an entry call ALWAYS sprouts at least two children (a fork), regardless of
+    // the remaining budget, so regrown branches keep the tree's branching
+    // character and the fork count does not decay; deeper calls respect budget
+    if (fork && n < 2) n = 2;
+    for (let k = 0; k < n; k++) {
+      if ((!fork && budget && budget.left <= 0) || tree.alive >= tree.cap) return;
+      const j = [(rng() * 2 - 1) * 0.6, (rng() * 2 - 1) * 0.6, (rng() * 2 - 1) * 0.6];
+      let d = [s.dir[0] + j[0], s.dir[1] + j[1], s.dir[2] + j[2]];
+      const m = Math.hypot(d[0], d[1], d[2]) || 1;
+      d = [d[0] / m, d[1] / m, d[2] / m];
+      const nl = Math.max(8, s.len * (0.65 + rng() * 0.3));
+      segs.push({ par: idx, a: s.b, b: [s.b[0] + d[0] * nl, s.b[1] + d[1] * nl, s.b[2] + d[2] * nl], depth: s.depth + 1, dir: d, len: nl, g: g == null ? 1 : g, d: 0, die: false });
+      tree.alive++;
+      if (budget) budget.left--;
+      growFrom(segs.length - 1, energy - (1 + Math.floor(rng() * 2)), g, budget, false);
+    }
+  };
+  tree.growFrom = growFrom;
+  return tree;
+}
+
+function liveChildren(tree) {
+  const kids = tree.segs.map(() => []);
+  tree.segs.forEach((s, i) => { if (s.par >= 0 && kids[s.par]) kids[s.par].push(i); });
+  return kids;
+}
+
+// live-tree stats for the debug toggle: alive / forking / total / target
+function treeStats(tree) {
+  const s = tree.segs;
+  const aliveIdx = s.map((x, i) => i).filter((i) => !s[i].die);
+  const kids = {};
+  aliveIdx.forEach((i) => { if (s[i].par >= 0 && !s[s[i].par].die) (kids[s[i].par] = kids[s[i].par] || []).push(i); });
+  const forks = aliveIdx.filter((i) => (kids[i] || []).length >= 2).length;
+  return { alive: aliveIdx.length, forks, total: s.length, target: tree.target };
+}
+
+// one change event: retreat a random branch 2-5 levels, regrow from a leaf
+function liveEvent(tree) {
+  const { rng, segs } = tree;
+  const kids = liveChildren(tree);
+  const alive = segs.map((s, i) => i).filter((i) => !segs[i].die);
+  tree.alive = alive.length; // recompute from the array; the counter can drift
+  if (!alive.length) return;
+  // retreat: prune LEAVES from a random branch's subtree, working downward. A
+  // segment is only removed once it has no living children left, so a branch is
+  // never cut mid-way and no child is ever orphaned.
+  const steps = Math.max(1, Math.round(treeCtl.size)); // retreat depth (size slider)
+  // retreat only in the OUTER CANOPY (deep segments) so the trunk / mid skeleton
+  // is never eroded and the tree keeps its volume instead of collapsing to a dot
+  const deep = alive.filter((i) => segs[i].depth >= 3);
+  const cand = deep.length ? deep : alive.filter((i) => segs[i].depth > 0);
+  const root = cand.length ? cand[Math.floor(rng() * cand.length)] : alive[Math.floor(rng() * alive.length)];
+  const sub = [];
+  const st = [root];
+  const seen = new Set([root]);
+  while (st.length) { const i = st.pop(); sub.push(i); kids[i].forEach((c) => { if (!seen.has(c)) { seen.add(c); st.push(c); } }); }
+  let removed = 0;
+  for (let s = 0; s < steps; s++) {
+    // a leaf in the subtree: alive, not dying, and no living children
+    const leaf = sub.find((i) => !segs[i].die && kids[i].every((c) => segs[c].die));
+    if (leaf == null) break;
+    segs[leaf].die = true;
+    tree.alive--;
+    removed++;
+  }
+  // regrow back up to the tree's target density (the seed count), checking the
+  // LIVE total every step so it never depletes; entry calls fork so the regrown
+  // branches keep the tree's branching character
+  const aliveNow = tree.alive;
+  const deficit = Math.max(0, (tree.target || segs.length) - aliveNow);
+  const budget = { left: deficit };
+  let guard = 0;
+  while (budget.left > 0 && guard++ < 16) {
+    const live = segs.map((s, i) => i).filter((i) => !segs[i].die);
+    const leaves = live.filter((i) => (!kids[i] || !kids[i].length) && segs[i].depth > 0);
+    const src = leaves.length ? leaves[Math.floor(rng() * leaves.length)] : live[Math.floor(rng() * live.length)];
+    if (src == null) break;
+    tree.growFrom(src, treeCtl.complexity + 5, 0, budget, true);
+  }
+  // guaranteed fill: if the branch growth left budget unspent, add single segments
+  // (continuing a random leaf's morphology) until the deficit is closed, so alive
+  // always returns to target and the tree can never drift downward
+  let fill = 0;
+  while (budget.left > 0 && fill++ < 200) {
+    const live = segs.map((s, i) => i).filter((i) => !segs[i].die);
+    if (!live.length) break;
+    const leaves = live.filter((i) => (!kids[i] || !kids[i].length) && segs[i].depth > 0);
+    const src = (leaves.length ? leaves : live)[Math.floor(rng() * (leaves.length ? leaves.length : live.length))];
+    const s = segs[src];
+    const j = [(rng() * 2 - 1) * 0.6, (rng() * 2 - 1) * 0.6, (rng() * 2 - 1) * 0.6];
+    let d = [s.dir[0] + j[0], s.dir[1] + j[1], s.dir[2] + j[2]];
+    const m = Math.hypot(d[0], d[1], d[2]) || 1;
+    d = [d[0] / m, d[1] / m, d[2] / m];
+    const nl = Math.max(8, s.len * (0.65 + rng() * 0.3));
+    segs.push({ par: src, a: s.b, b: [s.b[0] + d[0] * nl, s.b[1] + d[1] * nl, s.b[2] + d[2] * nl], depth: s.depth + 1, dir: d, len: nl, g: 0, d: 0, die: false });
+    tree.alive++;
+    budget.left--;
+  }
+  if (dbgOn) rslog('event', 'removed', removed, 'deficit', deficit, 'alive', tree.alive, 'cap', tree.cap, 'budgetLeft', budget.left);
+}
+
+// advance the tree and return it projected in 3D (through the orbit camera)
+function liveTreeFrame(tree, dt) {
+  tree.timer += dt * (treeCtl.speed / 100);
+  if (tree.timer > 0.45) { tree.timer = 0; liveEvent(tree); }
+  const rate = Math.min(1, dt * 3);
+  tree.segs.forEach((s) => {
+    s.g += (1 - s.g) * rate;
+    s.d += ((s.die ? 1 : 0) - s.d) * Math.min(1, dt * 2.5);
+  });
+  // prune fully-dead segments (remap parents) once they pile up. Mutate the SAME
+  // array in place — reassigning tree.segs would orphan the growth closure, which
+  // still pushes to the old array, so regrowth would silently stop and the tree
+  // could never recover.
+  const dead = tree.segs.filter((s) => s.d >= 0.99).length;
+  if (dead > 60) {
+    const map = new Map();
+    const keep = [];
+    tree.segs.forEach((s, i) => { if (s.d < 0.99) { map.set(i, keep.length); keep.push(s); } });
+    const remapped = keep.map((s) => ({ ...s, par: s.par >= 0 && map.has(s.par) ? map.get(s.par) : -1 }));
+    tree.segs.length = 0;
+    remapped.forEach((s) => tree.segs.push(s));
+  }
+  const segs3 = tree.segs.filter((s) => s.d < 0.99).map((s) => {
+    const L = growEase(s.g) * (1 - s.d);
+    let bx = s.a[0] + (s.b[0] - s.a[0]) * L;
+    let by = s.a[1] + (s.b[1] - s.a[1]) * L;
+    let bz = s.a[2] + (s.b[2] - s.a[2]) * L;
+    if (treeCtl.collapse === 'explode') { // fling the dying segment outward
+      bx += (s.b[0] - s.a[0]) * s.d * 2; by += (s.b[1] - s.a[1]) * s.d * 2; bz += (s.b[2] - s.a[2]) * s.d * 2;
+    } else if (treeCtl.collapse === 'fold') { // collapse onto its own start (fold back)
+      bx += (s.a[0] - bx) * s.d * 0.5; by += (s.a[1] - by) * s.d * 0.5; bz += (s.a[2] - bz) * s.d * 0.5;
+    }
+    return { a: [s.a[0], s.a[1], s.a[2]], b: [bx, by, bz], dash: false };
+  });
+  // same projection path as ii (camRender) so the hand-off view is identical
+  return camRender(segs3);
 }
 
 // ---- ii → iii transition : one topology, two embeddings ----
@@ -667,6 +852,25 @@ function navigate(target) {
     redraw();
     return;
   }
+  // the live tree is a stateful simulation, not a field morph: enter it directly
+  if (target === 'ii-int') {
+    // arriving from ii: inherit ii's exact camera view so the hand-off is seamless
+    if (fromKey === 'ii') {
+      const tp = treePose();
+      const dl = camDelta();
+      treeCam = { yaw: tp.yaw + dl.dYaw, pitch: tp.pitch + dl.dPitch };
+    }
+    liveTree = liveTreeMake(seed);
+    camPh = 0;
+    seqActive = false;
+    journeyActive = false;
+    tweenActive = false;
+    trackAnim = false;
+    rslog('navigate -> ii-int (live tree)', fromKey === 'ii' ? 'cam copied' : '');
+    syncTransUI();
+    redraw();
+    return;
+  }
   if (m.morph) {
     // the i→ii attractor starts from the wrong-preset field, so the pre-lerp
     // target is i-wrong (not base i) — entering from wrong preset goes straight
@@ -720,15 +924,17 @@ function ambientOn() {
 
 function syncTransUI() {
   const morph = !!MOVEMENTS[movement].morph;
-  // during a transition the effect rows are REPLACED by the transition params:
-  // hide the effect rows, show the transition row (speed lives in the top bar).
+  const tree = movement === 'ii-int';
+  // during a transition (or on the live-tree track) the generic effect rows are
+  // replaced: transitions show the phase groups, ii-int shows the tree controls.
   const fx = document.getElementById('fxrows');
-  if (fx) fx.style.display = morph ? 'none' : 'flex';
+  if (fx) fx.style.display = (morph || tree) ? 'none' : 'flex';
   const tr = document.getElementById('trans');
   if (tr) tr.style.display = morph ? 'flex' : 'none';
-  // the orbit-camera group is a view control for the settled movements only: not
-  // needed during the i family (the view stays at its default flat pose) and not
-  // while a morph transition runs (it has its own dedicated camera)
+  const tg = document.getElementById('treegrp');
+  if (tg) tg.style.display = tree ? 'flex' : 'none';
+  // the orbit-camera group is a view control for the settled movements and the
+  // live tree; not needed during the i family or while a morph transition runs
   const cg = document.getElementById('camgrp');
   if (cg) cg.style.display = (morph || HATCH_KEYS.has(movement)) ? 'none' : 'flex';
   const pb = document.getElementById('play');
@@ -838,6 +1044,7 @@ function regen(sd, rest) {
   const m = MOVEMENTS[movement];
   rslog('regen', 'seed=', sd, 'movement=', movement, 'rest=', !!rest);
   cur3 = m.build3 ? m.build3(seed) : null;
+  if (movement === 'ii-int') liveTree = liveTreeMake(seed); // fresh live tree per seed
   trackAnim = false;
   if (m.trackFrom) {
     // full same-length lists so index i is the same lattice cell: the morph
@@ -948,12 +1155,21 @@ function setup() {
     const el = document.getElementById(id);
     if (el) el.onclick = () => { transCam = !transCam; applyTransCam(); persist(); };
   });
+  // live-tree parameters (exhibiting intelligence)
+  const treeSync = () => { applyTreeFromDOM(); persist(); };
+  ['tspeed', 'tsize', 'tcomplex', 'tcollapse', 'tgrow'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) { el.onchange = treeSync; el.oninput = treeSync; }
+  });
+  const dbg = document.getElementById('dbg');
+  if (dbg) dbg.onchange = () => { dbgOn = dbg.checked; rslog('debug logging', dbgOn ? 'on' : 'off'); };
   const restored = restore();
   sel.value = movement;
   if (!restored) loadAnim(movement);
   applyAnimFromDOM();
   applyCamFromDOM();
   applyTransCam();
+  applyTreeFromDOM();
   regen(seed);
   layout();
   setTimeout(layout, 120);
@@ -1033,6 +1249,25 @@ function applyTransCam() {
   });
 }
 
+// read the live-tree controls into treeCtl
+function applyTreeFromDOM() {
+  const g = (id) => document.getElementById(id);
+  if (g('tspeed')) treeCtl.speed = +g('tspeed').value;
+  if (g('tsize')) treeCtl.size = +g('tsize').value; // number of new branches per event
+  if (g('tcomplex')) treeCtl.complexity = +g('tcomplex').value;
+  if (g('tcollapse')) treeCtl.collapse = g('tcollapse').value;
+  if (g('tgrow')) treeCtl.grow = g('tgrow').value;
+}
+function applyTree(c) {
+  if (!c) return;
+  if (typeof c.speed === 'number' && document.getElementById('tspeed')) document.getElementById('tspeed').value = c.speed;
+  if (typeof c.size === 'number' && document.getElementById('tsize')) document.getElementById('tsize').value = c.size;
+  if (typeof c.complexity === 'number' && document.getElementById('tcomplex')) document.getElementById('tcomplex').value = c.complexity;
+  if (c.collapse && document.getElementById('tcollapse')) document.getElementById('tcollapse').value = c.collapse;
+  if (c.grow && document.getElementById('tgrow')) document.getElementById('tgrow').value = c.grow;
+  applyTreeFromDOM();
+}
+
 function currentConfig() {
   return {
     v: 1,
@@ -1064,6 +1299,7 @@ function currentConfig() {
     },
     hue: { a: hueA, b: hueB },
     cam: { on: camCtl.on, type: camCtl.type, speed: camCtl.speed, lens: camCtl.lens, trans: transCam },
+    tree: { speed: treeCtl.speed, size: treeCtl.size, complexity: treeCtl.complexity, collapse: treeCtl.collapse, grow: treeCtl.grow },
   };
 }
 
@@ -1108,10 +1344,12 @@ function applyConfig(c) {
     document.getElementById('hueb').value = c.hue.b;
   }
   if (c.cam) applyCam(c.cam);
+  if (c.tree) applyTree(c.tree);
   document.getElementById('movement').value = movement;
   applyAnimFromDOM();
   applyCamFromDOM();
   applyTransCam();
+  applyTreeFromDOM();
   regen(seed);
   syncTransUI();
   layout();
@@ -1161,6 +1399,7 @@ function restore() {
       document.getElementById('hueb').value = c.hue.b;
     }
     if (c.cam) applyCam(c.cam);
+  if (c.tree) applyTree(c.tree);
     return true;
   } catch (e) { return false; }
 }
@@ -1274,6 +1513,15 @@ function draw() {
     _lastBranch = sig;
     rslog('draw branch', branch, 'movement=', movement, 't=', +tParam.toFixed(2), 'seqActive=', seqActive, 'camActive=', camActiveNow());
   }
+  // debug toggle: once a second, log the live tree's alive / fork / total counts
+  if (dbgOn && movement === 'ii-int' && liveTree) {
+    const nowS = millis() / 1000;
+    if (nowS - dbgPrev > 1) {
+      dbgPrev = nowS;
+      const t = treeStats(liveTree);
+      rslog('tree', 'alive', t.alive, 'forks', t.forks, 'total', t.total, 'target', t.target);
+    }
+  }
   if (m.stub) {
     push();
     fill(0); noStroke(); textAlign(CENTER, CENTER); textSize(12);
@@ -1354,7 +1602,17 @@ function draw() {
     tParam = Math.min(1, tParam + 0.012 * animSpeed);
     if (tParam >= 1) trackAnim = false;
   }
-  let list = currentList();
+  let list;
+  if (movement === 'ii-int') {
+    // the live 3D retreat/regrow tree: already projected through the orbit camera,
+    // so no extra camRender and no flat ambient here
+    if (!liveTree) liveTree = liveTreeMake(seed);
+    list = liveTreeFrame(liveTree, dt);
+    drawList(list, false);
+    pop();
+    return;
+  }
+  list = currentList();
   // the camera re-projects the whole view around the focus when enabled
   if (camActiveNow() && Array.isArray(list)) list = camRender(currentWorldSegs(list));
   drawList(list, ambientOn());
