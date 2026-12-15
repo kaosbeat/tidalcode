@@ -22,11 +22,14 @@
     <label>speed <input id="aspeed" type="range" min="0" max="200" value="30"></label>
     <span id="seedout"></span>
     <label>dbg <input id="dbg" type="checkbox"></label>
+    <label>midi
+      <select id="midi"><option value="">none</option></select>
+    </label>
   </div>
   <div id="canvas-host"></div>
   <div id="panel">
     <div id="fxrows">
-    <div class="row">
+    <div class="grp">
       <label>motion
         <select id="amode">
           <option value="off">off</option>
@@ -38,7 +41,7 @@
         </select>
       </label>
     </div>
-    <div class="row">
+    <div class="grp" id="fx-tint">
       <label>tint
         <select id="tint">
           <option value="off">off</option>
@@ -50,7 +53,7 @@
       <label>→ <input id="hueb" type="range" min="0" max="360" value="20"></label>
       <span id="huebar" title="rotation → colour gradient"></span>
     </div>
-    <div class="row">
+    <div class="grp" id="fx-ink">
       <label>ink
         <select id="ink">
           <option value="off">off</option>
@@ -69,7 +72,7 @@
       </label>
       <label>amount <input id="iamt" type="range" min="0" max="100" value="30"></label>
     </div>
-    <div class="row">
+    <div class="grp" id="fx-len">
       <label>length
         <select id="len">
           <option value="off">off</option>
@@ -96,7 +99,7 @@
       </label>
       <label>amount <input id="lamt" type="range" min="0" max="100" value="30"></label>
     </div>
-    <div class="row">
+    <div class="grp">
       <label>drift <input id="drift" type="checkbox"></label>
       <label>amount <input id="aamount" type="range" min="0" max="100" value="30"></label>
     </div>
@@ -127,20 +130,26 @@
         <button id="tcam3" class="camtoggle">cam</button>
       </div>
     </div>
-    <div id="camgrp">
-      <div class="grp">
-        <span class="glabel">camera</span>
-        <button id="camon">cam</button>
-        <label>move
-          <select id="camtype">
-            <option value="orbit">orbit · circle the focus</option>
-            <option value="sway">sway · oscillate</option>
-            <option value="tumble">tumble · orbit + tilt</option>
-            <option value="dolly">dolly · push / pull</option>
+    <div id="trans3" style="display:none">
+      <div class="grp ph" data-ph="0">
+        <span class="glabel">phase 0 · hold</span><span class="phdot"></span>
+        <button id="tfade" class="camtoggle on">fade colors</button>
+      </div>
+      <div class="grp ph" data-ph="1">
+        <span class="glabel">phase 1 · fold</span><span class="phdot"></span>
+        <label>fold order
+          <select id="tfold">
+            <option value="root-next">root → next</option>
+            <option value="root-random">root → random</option>
+            <option value="leaves-next">leaves → next</option>
+            <option value="leaves-random">leaves → random</option>
           </select>
         </label>
-        <label>speed <input id="camspeed" type="range" min="0" max="200" value="30"></label>
-        <label>lens <input id="camlens" type="range" min="300" max="2000" value="900"></label>
+        <span class="glabel">branches fold into the orthogonal grid</span>
+      </div>
+      <div class="grp ph" data-ph="2">
+        <span class="glabel">phase 2 · hinge</span><span class="phdot"></span>
+        <span class="glabel">the skewed branch hinges into alignment, completing the iii tree</span>
       </div>
     </div>
     <div id="treegrp" style="display:none">
@@ -148,6 +157,7 @@
         <span class="glabel">tree · retreat / regrow</span>
         <label>speed <input id="tspeed" type="range" min="5" max="200" value="40"></label>
         <label>retreat <input id="tsize" type="range" min="1" max="6" value="3"></label>
+        <label>multiplier <input id="tmult" type="range" min="1" max="8" value="1"></label>
         <label>complexity <input id="tcomplex" type="range" min="1" max="6" value="3"></label>
         <label>collapse
           <select id="tcollapse">
@@ -163,6 +173,135 @@
             <option value="sprout">sprout</option>
           </select>
         </label>
+        <label>palette
+          <select id="tpalette">
+            <option value="black">all black</option>
+            <option value="spectrum" selected>spectrum</option>
+            <option value="ice">ice</option>
+            <option value="ember">ember</option>
+          </select>
+        </label>
+        <label>dash
+          <select id="tdash">
+            <option value="solid">solid</option>
+            <option value="dot">dot</option>
+            <option value="dash">dash</option>
+            <option value="dotdot">dot·dot</option>
+            <option value="long">long</option>
+          </select>
+        </label>
+        <label>branches <input id="tpn" type="range" min="2" max="4" value="4"></label>
+      </div>
+    </div>
+    <div id="rotgrp" style="display:none">
+      <div class="grp">
+        <span class="glabel">alignment · branch rotation</span>
+        <button id="rot1" class="camtoggle">branch 1</button>
+        <button id="rot2" class="camtoggle">branch 2</button>
+        <button id="rot3" class="camtoggle">branch 3</button>
+        <label>speed <input id="rotspeed" type="range" min="5" max="200" value="30"></label>
+        <label>attack <input id="rotatk" type="range" min="0" max="4" step="0.05" value="0.5"></label>
+        <label>decay <input id="rotdec" type="range" min="0" max="4" step="0.05" value="0.5"></label>
+        <label>sustain <input id="rotsus" type="range" min="0" max="1" step="0.05" value="0.6"></label>
+        <label>release <input id="rotrel" type="range" min="0" max="4" step="0.05" value="0.8"></label>
+      </div>
+    </div>
+    <div id="ablgrp" style="display:none">
+      <div class="grp">
+        <span class="glabel">abliteration · parts</span>
+        <label>parts <input id="ablparts" type="range" min="2" max="16" step="1" value="8"></label>
+        <label>palette
+          <select id="ablpalette">
+            <option value="black" selected>black</option>
+            <option value="spectrum">spectrum</option>
+            <option value="ice">ice</option>
+            <option value="ember">ember</option>
+          </select>
+        </label>
+        <label>dotted width <input id="abllw" type="range" min="0.25" max="4" step="0.05" value="1"></label>
+      </div>
+    </div>
+    <div id="lwgrp">
+      <div class="grp">
+        <span class="glabel">line width</span>
+        <label>width <input id="lw" type="range" min="0.25" max="4" step="0.05" value="1"></label>
+        <span id="lwval" title="current global stroke width">1.00</span>
+      </div>
+    </div>
+    <div id="camgrp">
+      <div class="grp">
+        <span class="glabel">camera</span>
+        <label>preset
+          <select id="campreset"><option value="">— none —</option></select>
+        </label>
+        <button id="camopen">open cam config</button>
+      </div>
+    </div>
+  </div>
+  <div id="camcfg" style="display:none">
+    <div class="ccfg">
+      <div class="grp">
+        <span class="glabel">camera config</span>
+        <button id="ccfgclose">close</button>
+        <button id="ccamon" class="camtoggle">cam</button>
+        <label>move
+          <select id="ccamtype">
+            <option value="orbit">orbit · circle the focus</option>
+            <option value="sway">sway · oscillate</option>
+            <option value="tumble">tumble · orbit + tilt</option>
+            <option value="dolly">dolly · push / pull</option>
+            <option value="manual">manual · drag orbit · wheel zoom · mid-drag pan</option>
+            <option value="jitter">jitter · midi-triggered view jumps</option>
+          </select>
+        </label>
+        <label>speed <input id="ccamspeed" type="range" min="0" max="200" value="30"></label>
+        <label>lens <input id="ccamlens" type="range" min="300" max="2000" value="900"></label>
+      </div>
+      <div class="grp">
+        <span class="glabel">jitter cam · midi view jumps</span>
+        <label>trigger device
+          <select id="jdev"><option value="">none</option></select>
+        </label>
+        <label>channel
+          <select id="jchan">
+            <option value="-1">all</option>
+            <option value="0">1</option>
+            <option value="1">2</option>
+            <option value="2">3</option>
+            <option value="3">4</option>
+            <option value="4">5</option>
+            <option value="5">6</option>
+            <option value="6">7</option>
+            <option value="7">8</option>
+            <option value="8">9</option>
+            <option value="9">10</option>
+            <option value="10">11</option>
+            <option value="11">12</option>
+            <option value="12">13</option>
+            <option value="13">14</option>
+            <option value="14">15</option>
+            <option value="15">16</option>
+          </select>
+        </label>
+        <label>controller device
+          <select id="jccdev"><option value="">none</option></select>
+        </label>
+        <label>yaw <input id="jyaw" type="range" min="0" max="1.5" step="0.01" value="0.6"></label>
+        <button id="jl-yaw" class="camtoggle">learn</button>
+        <label>pitch <input id="jpitch" type="range" min="0" max="1.5" step="0.01" value="0.4"></label>
+        <button id="jl-pitch" class="camtoggle">learn</button>
+        <label>zoom <input id="jzoom" type="range" min="0" max="0.9" step="0.01" value="0.5"></label>
+        <button id="jl-zoom" class="camtoggle">learn</button>
+      </div>
+      <div class="grp">
+        <span class="glabel">presets</span>
+        <label>name <input id="pname" type="text"></label>
+        <button id="psave">save</button>
+        <label>load
+          <select id="plist"></select>
+        </label>
+        <button id="pload">load</button>
+        <button id="pdel">delete</button>
       </div>
     </div>
   </div>

@@ -29,6 +29,10 @@ body { display: flex; flex-direction: column; align-items: center; min-height: 1
 
 /* one row per effect; the whole panel is exactly the square's width */
 #panel { display: flex; flex-direction: column; width: 100%; border-top: 1px solid #000; }
+/* every control group is a boxed .grp in a single column; the camera group is
+   always the last (bottom) group */
+#fxrows { display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
+  padding: 10px 16px; }
 .row { display: flex; align-items: center; gap: 12px; padding: 8px 16px;
   border-top: 1px solid #000; flex-wrap: wrap; }
 .row label { font-size: 10px; letter-spacing: 1pt; display: flex; align-items: center; gap: 6px; }
@@ -46,6 +50,10 @@ body { display: flex; flex-direction: column; align-items: center; min-height: 1
 
 /* transition subphase groups, below the drawing — one line (row) per phase */
 #trans { display: none; flex-direction: column; align-items: flex-start; gap: 8px;
+  padding: 10px 16px; border-top: 1px solid #000; }
+/* the ii→iii phase column mirrors #trans: one boxed row per phase, padded away
+   from the canvas (never glued to it) */
+#trans3 { display: none; flex-direction: column; align-items: flex-start; gap: 8px;
   padding: 10px 16px; border-top: 1px solid #000; }
 .grp { display: flex; align-items: center; gap: 8px; border: 1px solid #000; padding: 6px 10px; }
 .glabel { font-size: 9px; letter-spacing: 1pt; opacity: 0.7; }
@@ -71,3 +79,14 @@ body { display: flex; flex-direction: column; align-items: center; min-height: 1
 .grp.idle { opacity: 0.35; }
 .grp.idle:hover { opacity: 0.7; }
 .camtoggle.on { background: #000; color: #fff; }
+/* camera config overlay: semi-transparent, so the view stays visible (and keeps
+   moving) while the camera is being configured; opened from the scene page's
+   "open cam config" button */
+#camcfg { position: fixed; inset: 0; display: none; align-items: center;
+  justify-content: center; background: rgba(255, 255, 255, 0.45); z-index: 40; }
+#camcfg .ccfg { display: flex; flex-direction: column; align-items: flex-start;
+  gap: 10px; max-width: 780px; max-height: 86vh; overflow: auto; padding: 14px;
+  background: rgba(255, 255, 255, 0.85); border: 1px solid #000; }
+#camcfg .ccfg .grp { flex-wrap: wrap; }
+#camcfg .ccfg input[type=text] { font: inherit; font-size: 10px; background: #fff;
+  color: #000; border: 1px solid #000; padding: 3px 6px; width: 120px; }

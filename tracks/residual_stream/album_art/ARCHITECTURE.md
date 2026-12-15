@@ -92,22 +92,77 @@ identical formula and seed, so the static figure and the live sketch match.
   pinned to exactly the canvas width (`layout()`), so no control row is ever wider
   than the drawing. Controls split by scope: the **top bar (`#ui`) is global** and
   always present (prev/next, movement, regen, seed, save); the **bottom panel
-  (`#panel`) is contextual / local** — one row per effect (motion, tint, ink,
-  length, drift/speed/amount) shown for the settled movements, a set of phase
-  groups that appears only while a transition is active, and a **camera group
-  (`#camgrp`)** (on/off, movement type, speed, lens) shown only for the settled,
-  non-i-family movements (the i family keeps its default flat view; transitions use
-  their own dedicated cameras). During a transition the effect rows are disabled.
+  (`#panel`) is contextual / local** and is laid out as a single column of **boxed
+  `.grp` groups** — one boxed row per effect (motion, tint, ink, length,
+  drift/speed/amount) for the settled movements, one boxed row per transition **phase**
+  while a transition is active, and the **camera group (`#camgrp`)** (on/off, movement
+  type, speed, lens) which is **always the last (bottom) group** whenever it applies.
+  The i family keeps its default flat view; transitions use their own dedicated
+  cameras. During a transition the effect rows are disabled.
+  A dedicated **line width** group (`#lwgrp`, sitting just above the camera group) is
+  **always visible on every page** — settled movements, the live tree, and the
+  transitions alike. Its slider sets the **global base stroke width** (`globalLW`,
+  linear 0.25 → 4) that `drawList` uses as the default whenever a segment carries no
+  per-segment width, so one control reaches everywhere (the effect rows can't, since
+  they are hidden on the tree/transition pages). The ink row's `amount` keeps its
+  original job: the per-segment linewidth **wave amplitude** for `rot` / `radial`
+  (those override the global base on their segments).
+  The alignment **branch-rotation** group (`#rotgrp`) shows on the base alignment
+  view (with its branch buttons), above the always-visible line-width group; on
+  `iii-abl` the same group shows **only its speed + ADSR sliders** (the slide voices
+  reuse that envelope; branch buttons hidden, label "abliteration · slide
+  envelope"), and the **misaligned abliteration** group (`#ablgrp`, gap-part count
+  slider + dotted-parts palette and width) shows in the same slot — `iii-abl` also
+  hides the
+  tint / ink / length effect rows (not needed there); the global **MIDI device**
+  picker lives in
+  the top bar (`#ui`) and feeds the branch rotation (note-on starts, note-off stops)
+  — on `iii-abl` the same note-ons drive the break / split / graft / slide sequence
+  instead — so one control set reaches the live art from anywhere.
   The camera re-projects the whole view around the content centroid
-  (`camRender`/`camPose`): flat fields are lifted to a z=0 plane so the camera
-  tilts/spins them, movements with a 3D builder (ii/iii) orbit their true geometry.
+  (`camRender`): flat fields are lifted to a z=0 plane so the camera tilts/spins
+  them, movements with a 3D builder (ii/iii) orbit their true geometry. The view
+  state (`camM`: yaw/pitch/dolly/ox/oy) is **persistent and absolute**: manual and
+  the **jitter** type read it directly, and the automatic types multiply the
+  persistent zoom and carry the orientation via `camAnchor`, so switching between
+  any two types starts from the current view — zoom and pan included — and never
+  jumps. **Every zoom change eases** (zoom-out tracks the content at a fast-but-
+  smooth tau; zoom-in holds ~1.2 s then releases over ~3.5 s), so no mode zooms
+  in/out abruptly. The scene page keeps only a **per-scene preset selector** and an
+  **open cam config** button; everything else — on/off, type, speed, lens, the
+  jitter device/channel + per-axis ranges with **CC learn**, and preset
+  save/load/delete — lives in the semi-transparent `#camcfg` overlay, so the view
+  stays visible while configuring. **Jitter cam** listens on TWO MIDI devices: a
+  **trigger** device (+ channel) whose note-ons jump the view by a random offset per
+  axis within that axis's range — the zoom axis defining how much the zoom may change
+  per jump — and a separate **controller** device whose CCs (learned per axis) drive
+  the ranges. Jitter keeps the content **centered** (pan is a manual-only gesture and
+  is suppressed in jitter mode). Presets snapshot the whole
+  camera setup, persist in browser storage and the JSON export (`camPresets`,
+  `camScene`), and the assignment for a scene is recalled on navigation. Loading a
+  preset autofills the name field, so pressing save overwrites the loaded preset
+  unless the name was changed.
+- **Layout rules (coherent across every movement & track).** The panel is a single
+  padded column of **boxed `.grp` groups** — never glued to the canvas, never several
+  control groups crammed onto one row. **Each transition phase is its own boxed row**
+  (a column of `.grp.ph`), with an active indicator; inactive phases are greyed but
+  stay clickable. The **camera group (`#camgrp`) is always the last (bottom) group**
+  whenever it applies, and the **line width group (`#lwgrp`) is always visible on
+  every page** — the one group `syncTransUI` never hides, so the global stroke width
+  is reachable even where the effect rows are replaced. One visibility rule
+  (`syncTransUI`) decides which *other* groups show per movement/track, so the layout
+  reads identically everywhere: i-family → effect rows + line width; settled/tree
+  movements → their control group + line width + camera; transitions → their phase
+  column (+ camera for ii→iii).
 
 ### 3.3 shared helpers (re-implement identically in both files)
 - `mulberry32(seed)` — the RNG.
 - `project(p, cam)` — perspective; `CAM3 = { yaw:.2, pitch:.15, f:900, dist:200 }`.
 - `fit3(segs, cam, w, h, pad)` — bbox-fit + project to canvas coords.
 - `prepMorph(segs)` / `morph*(t)` — screen-space normalized two-embedding lerp.
-- `rotX` / `rotY` — 3D rotations (used by iii's skew).
+- `rotX` / `rotY` — 3D rotations (used by iii's skew and the ii→iii hinge ramp).
+- `buildAlign(sd)` — p5-only: the shared ii/iii skeleton (one topology, three
+  primaries, two embeddings); `treeFreeII` / `treeIII` are thin wrappers over it.
 
 ### 3.4 naming conventions
 - Movements: `state-<n>-<name>.svg` (n = 1..6, kebab name).
@@ -150,24 +205,32 @@ contracted extent iv→v→vi.
   frame. `navigate()` clears the tween / fade / journey / seq flags on every branch,
   so a stale mode can never keep `draw()` in the wrong branch (which previously left
   the canvas blank when entering a morph mid-tween).
-- **ii · training** — free-direction stochastic tangle (organic, unaligned).
+- **ii · training** — the FREE embedding of the shared ii/iii skeleton
+  (`buildAlign`): three primaries from the origin with the same topology and
+  lengths as iii, but every branch points wherever it grew (free, jittered
+  directions) — organic, unaligned.
 - **ii-int · exhibiting intelligence** — a LIVE 3D tree: on a timer a random branch
-  retreats by the `retreat` depth — pruning **leaf-first**, removing a segment only
+  retreats by **multiplier × `retreat`** (a chunkier, configurable change) — pruning
+  **leaf-first**, removing a segment only
      once it has no living children, so branches are never cut mid-way and never
    orphaned; retreat is restricted to the **outer canopy** (depth ≥ 3) so the trunk /
    mid skeleton is never eroded and the tree keeps its volume instead of collapsing
    to a dot. The alive count is **recomputed from the array** each event (the
-    incremental counter can drift). It **regrows back up to the tree's target density** (the seed count,
-   checked against the total every step), with entry growth calls forced to **fork**
-   so regrown branches keep the tree's branching character. The tree stays balanced
+     incremental counter can drift). It **re-adds the same amount it removed**
+    (multiplier × retreat, never below the target density), with entry growth calls
+    forced to **fork** as often as forks were removed, so the total and the branching
+    character are restored; the regrowth may land as one big forky branch or several
+    small ones. The tree stays balanced
    and never depletes or degenerates into chains. It is constantly
-  changing. It SEEDS from the exact `ii` (training) 3D tangle (`treeFreeII`, parent
-  links from the growth joints) so it starts as the same model, and arriving from `ii`
-  copies ii's current camera view (`treeCam`) and renders through the same
-  `camRender` path, so the hand-off is seamless. Regrown branches continue the
-  treeFreeII **child formula** (jittered direction, `len*0.65..0.95`, roll-based child
-  count) from the parent's stored `dir`/`len`, so new growth reads as the same
-  bush / genus — only the randomness differs. Rendered in true 3D (never flat). Its
+   changing. It SEEDS from the exact `ii` (training) 3D tangle (`treeFreeII`, the
+   shared skeleton's free embedding; parent links from the growth joints) so it
+   starts as the same model, and arriving from `ii`
+   copies ii's current camera view (`treeCam`) and renders through the same
+   `camRender` path, so the hand-off is seamless. Regrown branches continue the
+   shared skeleton's **child formula** (jittered direction ±0.6,
+   `max(10, len*(0.78±0.12))`, roll-based child count) from the parent's stored
+   `dir`/`len`, so new growth reads as the same bush / genus — only the randomness
+   differs. Rendered in true 3D (never flat). Its
   generic effect rows are hidden and replaced by a `#treegrp` control group
   (speed, **retreat** = prune depth per event, complexity, collapse =
   shrink/explode/fold, grow = burst/push/sprout); the camera group stays available.
@@ -175,10 +238,111 @@ contracted extent iv→v→vi.
   with the target** (`cap = target*1.15+50`), so neither piled-up dead segments nor a
   large seed can block regrowth and drain the tree; a top-bar `dbg`
   checkbox logs `alive / forks / total / target` once a second for debugging.
-- **iii · alignment** — orthogonal stochastic 3D tree, rendered in true 3D with a
+- **ii-poly · polysemanticity** — reuses the ii-int live tree and retreat, then on a
+  cooldown sprouts up to `polyN` (2-4) **divergent, differently-coloured branches on
+  the same branch simultaneously** (each a different seed/direction), holds them for a
+  short grow window, then keeps **one** and collapses the rest — removing each
+  discarded branch's **entire subtree** (root + twigs) so nothing is left floating /
+  orphaned — with the selected collapse mode, before picking a new branch to repeat. Entering it from ii-int
+  **preserves the current tree and camera** (no rebuild). `#treegrp` swaps the
+  redundant ii-int controls for **palette** (all-black / spectrum / ice / ember),
+  **dash** (solid + four dotted flavours) and **branches**; the colour/line style flow
+  through `camRender` → `drawList` (`q.color`, array `q.dash`).
+- **iii · alignment** — the ALIGNED embedding of the shared ii/iii skeleton
+  (`buildAlign`): orthogonal stochastic 3D tree, rendered in true 3D with a
   stronger perspective pose (`CAM_III = yaw .5 · pitch .3`) so its depth and
   orthogonal axes read as 3D; one primary removed (dashed gap), one skewed out of
-  line. Locked variant: `skew .4 · skewP 2 · gapP 1`, seed 7.
+  line — the skew hinges the skewPrimary subtree about the origin (its base),
+  which is exactly what ii→iii's phase 2 ramps in. Locked variant:
+  `skew .4 · skewP 2 · gapP 1`, seed 7. The topology stream of `buildAlign`
+  consumes rng in the old standalone treeIII's exact order, so iii's geometry is
+  bit-identical to the pre-skeleton version.
+  **Branch rotation** (`#rotgrp`, base alignment only): any of the three
+  primaries can be turned rigidly about an arbitrary axis through the root — the
+  root stays fixed and the whole branch (subtree included) swings.
+  The panel buttons `branch 1/2/3` toggle one branch at a time (clicking the
+  active button stops it) and a `speed` slider (`#rotspeed`, default 30 →
+  0.3 rad/s) scales the turn. The turn follows a per-branch **ADSR envelope**
+  (`attack` / `decay` / `sustain` / `release` sliders, persisted): attack ramps
+  the speed up from 0 at the branch's current position (no start jump), decay
+  eases it to the sustain speed while the note is held, and release eases the
+  speed to 0 on note-off so the turn stops smoothly. Each branch is an
+  independent voice (max 3 poly), so several branches can turn at once and
+  note-off releases only the current voice. A stopped branch **holds** the angle it reached —
+  only regen resets — and every activation picks a new **random axis through the
+  root** (any direction in 3D; only the root point stays fixed) plus a new sense,
+  so successive performances never repeat the same swing. Each held branch keeps
+  its OWN angle / axis / sense and is rendered independently of which branch (if
+  any) is active — note-off once un-rotated a held branch because the renderer
+  read the *active* branch's angle — and a branch reads as on in the panel while
+  it is active or held; clicking a held branch resumes it from its held angle.
+  The rotation lives in iii's `build3` (`treeIIIWorld` + `rotateBranch`,
+  Rodrigues about each held branch's axis), so at rest the view stays
+  byte-identical to the settled list. The camera answers
+  with a side-chain **fit envelope**: the zoom-out that keeps a rotated arm in
+  view is instant, holds ~1.2 s after the last zoom-out, then releases slowly
+  (~3.5 s) — but toward the canonical unrotated framing **only when nothing is
+  held**; while a branch holds an angle the framing stays where it is (creeping
+  only to the fit of the held content, never past it), so a stopped branch keeps
+  its place in the end and the camera never pumps while an arm sweeps.
+  **MIDI** drives the same rotation: a global device picker sits in the top bar
+  (`#ui`); note-on starts a rotation — each successive note-on moves to the next
+  branch (1 → 2 → 3 → 1 …) — and note-off (or a note-on with velocity 0) stops
+  it, leaving the branch held where it reached. Note-offs are tracked **per note
+  number** (`midiActive`): a note-off releases the branch that exact note
+  started, so an overlapping note-on before a previous note-off can never
+  mis-release another voice or orphan a spinning branch. The branch buttons light
+  only while their voice is active (a held angle after note-off keeps the tree
+  rotated but leaves the button dark). The selected device (id + name)
+  persists with the session config; a saved device that is not currently
+  connected / permitted stays listed in the dropdown with an " (unavailable)"
+  suffix and is re-selected the moment it reappears. The page is fully usable
+  without MIDI.
+- **iii-abl · misaligned abliteration** — a live MIDI scene entered from iii by a
+  **direct copy**: `ablInit` rebuilds the exact tree on screen (`treeIIIWorld` plus
+  the held branch rotations) and `navigate` copies the live camera pose delta into
+  `ablCam`, so the scene opens on the view you left. Note-ons **break** instead of
+  rotating: the first breaks solid primary 0 off the root (it turns about the root
+  until horizontal, then slides to a top anchor), the second breaks primary 2 the
+  other way so the two bases align into **one straight line**; the root stays an
+  empty slot (broken primaries leave nothing behind). Further note-ons split the
+  dashed gap primary (pi 1) into `ablSplit` contiguous preorder parts of near-equal
+  path length and graft **one part per note-on** at a random point of the solid
+  tree, keeping the tree's **orthogonal alignment** — only the part's root moves;
+  the misalignment lives in the break. Once every part has migrated
+  from the root the scene enters its **slide phase**: each further note-on cycles to
+  the next part and holds it **walking the solid tree as a random walk** (a random
+  child at every fork, backtracking at a dead end and at the root into a new random
+  child, so parts keep moving and never clamp at a path end) under the previous
+  scene's ADSR envelope (same attack / decay / sustain / release values; speed =
+  `rotCtl.speed * 4` units/s), and note-off releases exactly the voice that note
+  started (tracked per note number in `abl.slideNote`) so the part eases to a stop
+  and **holds** where it reached — several parts walk at once (poly). A part's root
+  is a base-coord point on its current solid edge, carried by the primary's break
+  transform. Everything eases over `ABL_DUR` (0.5 s): a break is a rigid rotation
+  about the root plus a slide to the anchor, a graft eases the chunk's root to its
+  attachment point. The `#ablparts` slider (2–16, default 8) re-splits live **only
+  while nothing is detached**; the `#ablpalette` select (black by default, plus
+  spectrum / ice / ember) colours the dotted parts on demand and `#abllw` gives them
+  their own stroke width; all three persist in the config (`abl.split`,
+  `abl.palette`, `abl.lw`); the tint / ink / length effect rows are hidden in
+  this scene, while the alignment group's speed + ADSR sliders show here (branch
+  buttons hidden, label "abliteration · slide envelope") so the slide envelope is
+  adjustable from the scene itself; regen resets the state. The
+  break angle must come from the **un-normalised** cross product
+  (`atan2(|cr|, dot)`); normalising the cross first collapses every angle towards
+  ~0.785 and the broken primaries no longer land horizontal.
+- **iii-slp · ungrokking sleeper agent** — entered with a FULL COPY of the state
+  misaligned abliteration was left in (`slpInit` JSON-clones `abl`: broken primaries,
+  split parts and their frozen positions) plus the camera pose (`slpCam`). The copy
+  then settles: the colours fade back to black (`SLP_FADE` 1.5 s) and — once the fade
+  is complete — the dotted lines become full lines. EXCEPT the sleeper (the first
+  detached part): it stays dotted and coloured, cruises very fast (`SLP_SPEED` 260
+  u/s plus a per-frame speed jitter) across BOTH remaining trees — its walk runs on
+  the combined solid graph whose two roots join at the anchor, preferring the other
+  tree at that fork so it keeps crossing — and every note-on changes its colour
+  (random hsl) and direction (`slpAgentTurn`: hop to the end of its current edge and
+  take a random branch there). Note-offs do nothing.
 - **i→ii** — three-phase attractor→settle→grow transition, each phase a labelled
   button group (`#trans .grp.ph`) with an active indicator dot; the phases that are
   not running are greyed out but stay clickable so their settings can still be
@@ -198,11 +362,31 @@ contracted extent iv→v→vi.
   completed grow, the grow's exact camera pose is copied into `ii` (`treeCam`), so
   the hand-off view is identical (a direct cut, same geometry, no journey morph);
   leaving `ii` clears the inherited pose.
-- **ii→iii** — the ii free tangle's branches rotate, **one at a time** (staggered
-  along the depth-first recursion order), from their free directions into the
-  orthogonal (iii) configuration, interpolated and projected in **true 3D**; at
-  t=1 it lands on exactly the iii base pose. End frame is deliberately un-dashed;
-  iii is that geometry *plus* the dashes.
+- **ii→iii** — one skeleton, two embeddings. The direct path folds the **shared
+  skeleton** (`buildAlign`): each segment lerps from its free (ii) embedding to its
+  aligned (iii) embedding — a pure rotation of one topology — and the gap primary's
+  dashes appear exactly as its segments land on the grid, so t=0 matches ii (all
+  solid) and **t=1 is exactly iii's tree**. Three phases (`#trans3`): **phase 0**
+  holds with an optional *fade colors* button; **phase 1** folds the branches into
+  the orthogonal grid one at a time (staggered, true 3D; each branch's start
+  **anchored to its parent's current end**, so no branch ever floats; a *fold order*
+  select chooses root/leaves × next/random; the *fade colors* toggle is vestigial
+  now — poly colours only exist on the live tree, which the pre-lerp drops at
+  hand-off); **phase 2 · hinge** ramps the
+  skewPrimary (pi 2) subtree's hinge skew (rotY .4 then rotX .24 about the origin —
+  the primary's base) so the fold completes exactly onto iii — with **no dotted
+  copy**: a ghost branch that pops in at the phase start and fades out by t=1 read
+  as an extra artifact, so the hinge simply ramps the skew into place. `morphIII`
+  settles the camera pose onto `CAM_III` as t→1 (bounded
+  wobble mid-transition), so the final frame is literally the iii view — tree AND
+  pose. The orbit **cam** group is visible and applies (`morphIII` routes through
+  `camRender` when on). **Every entry lands on iii**: arriving from a live-tree
+  track (ii-poly/ii-int) inherits the polysemanticity camera (`treeCam`) and first
+  **lerps the tree that is on screen into the canonical ii tree** (a pre-lerp from a
+  snapshot of the live view), then folds the same shared skeleton — the old
+  live-tree fold (`buildMorphFromLive`, an approximate landing) is gone. Because the
+  ii→iii arrival list (`staticPrims`) is iii's settled list (same geometry, same
+  `CAM_III` pose), journeying ii→iii → iii is a no-op lerp: `next` never jumps.
 - **iv · v · vi** — registered slots in p5 (`ORDER`), not yet ported.
 
 **Track placeholders.** Every album track has an indented placeholder entry under
@@ -213,8 +397,9 @@ polysemanticity — III: misaligned abliteration · ungrokking sleeper agent —
 IV: vectorial confabulation · model collapse — V: synaptic tagging · neuronal
 avalanche · criticality engram — VI: model soup · orphaned checkpoint · global
 ignition · maximum entropy · apophasis · omega point · expect experiment
-(reprise). The II/III tracks reuse their movement's geometry as a placeholder
-visual; IV–VI tracks are stubs ("slot registered, not yet ported") until ported.
+(reprise). The II track reuses its movement's geometry as a placeholder visual;
+III's `iii-abl` and `iii-slp` are full interactive scenes (above); IV–VI tracks are
+stubs ("slot registered, not yet ported") until ported.
 
 ---
 
@@ -234,7 +419,10 @@ caption format (`variant n — kind · params · seed`).
 
 **Add a transition:** build ONE recursion carrying two embeddings; register it in
 `MOVEMENTS` with `morph` + a `t` lerp; add its key to `ORDER` between the two
-movements; keep the end frame consistent with the target movement's geometry.
+movements; keep the end frame consistent with the target movement's geometry. When
+the target is a tree movement, derive both embeddings from ONE shared skeleton (the
+`buildAlign` pattern) so the end frame *is* the target's geometry, and ramp any
+skew/hinge in during the final phase so it completes exactly onto it.
 
 ---
 
@@ -273,12 +461,72 @@ touching navigation, the camera, or transitions.
   the growth closure holds a reference to the original array, so reassigning orphans
   it — regrowth then pushes into a dead array and the tree silently drains to nothing
   even though the counters look balanced.
+- **Remap parent indices after filtering.** Any structure derived from the live tree
+  must **remap `par`** into the filtered array **and store it on the output**; stale
+  or dropped indices point at wrong (or missing) parents, so the aligned tree loses
+  connectivity (branches float instead of folding into the grid) or a fold's
+  parent-anchoring / hinge detection silently disables.
+- **One projection, one orientation.** `project`/`fit3` (world y-up, projected 2D-bbox
+  fit) are canonical — the static art (`generate.mjs`) uses the same sign. `camRender`
+  once disagreed on both counts (a `+y` y-sign and a raw 3D-bbox fit with an extra
+  `f/(f+dist)` shrink), so settled cam-rendered views were mirrored and rescaled
+  copies of the fit3 landing/journey lists and every hand-off read as a glitch.
+  `camPt3` and `camRender` now share the canonical rule: same y-sign, and the rest
+  fit is the base-pose projected 2D bbox (stable in size while orbiting), which makes
+  the rest view equal `fit3` byte-for-byte.
+- **A transition's arrival list must equal the settled view it hands off to.**
+  `staticPrims('ii-iii')` once used `CAM3` while the settled/iii views use `CAM_III`,
+  and once resampled the tree to JN segments while the settled views keep full
+  density — so `next` showed a differently-posed, then a *thinned*, intermediary
+  frame before `regen` popped back. Keep the arrival list byte-identical to the
+  target movement's settled list (same pose **and** full density) so the journey
+  renders the exact settled image and is a no-op lerp.
+- **Lerp/morph helpers must carry dashes.** `lerpList` and `morphTrack` once
+  hardcoded `dash: false`, so every journey (and track morph) rendered the dashed
+  gap primary solid for its whole duration and snapped back dashed on settle —
+  "dotted becomes solid, then solid becomes dotted again". Carry the source
+  field's `dash` through.
+- **The ambient clock is relative, not absolute.** Ambient phases once used raw page
+  time, so settling into a movement switched the ambient on at a huge
+  already-rotated angle — the tree rearranged in a zoom-like jump. `animT0`
+  restarts the ambient phase at movement entry / regen, so each movement's
+  animation starts clean (angle 0) and the settled frame matches the hand-off frame.
+- **A transition that lands on another movement must share its skeleton.** Folding a
+  tree whose topology differs from the target's (axis-snapping the live tree) can
+  never land exactly on it; derive both embeddings from ONE topology (`buildAlign`)
+  and ramp any skew/hinge in the final phase so the last frame equals the target's
+  geometry — dissolving any ghost copies by t=1.
+- **`navigate()`'s pre-lerp only runs from a drawable lattice field.** Morph entries
+  (i→ii / ii→iii) build internal structures (an object, or `{fa,fb}` segments), not
+  `{a,b}` lists; lerping from those crashes `lerpList` on `s.a`. Guard on a drawable
+  list and cut straight into the transition when entering one from another.
+- **A MIDI port carries ONE `onmidimessage`.** The same hardware can be several roles
+  at once (rotation device, jitter trigger, controller), so every attach assigns a
+  role dispatcher (`midiHandler` via `rewireMidi`, which rewires every live port at
+  once) that checks the current role ids at message time; assigning a handler per
+  role let the last attach steal the port and silently kill the other roles'
+  triggers.
+- **The ambient rebuild must carry per-segment colour.** `ambient()` rebuilds every
+  seg for motion / tint / ink; returning only the tint layer's colour silently drops
+  per-segment colours (e.g. the abl scene's dotted-part palette) whenever ambient is
+  on. The tint layer wins when active, else pass `p.color` through.
 - **Never read absolute time for a toggleable camera.** Camera motion must be an
   *accumulated* phase (`camPh`, `transPh`, `transRotCur`) that advances only while
-  the cam is on, applied as a delta on top of the movement's base pose. Then
-  toggling on starts from the current pose and toggling off freezes it — reading
-  `millis()` directly makes every toggle jump. The settled tree movements always
-  render through the camera (off = frozen offset) so the off/on views match.
+  the cam is on, applied as a delta on top of the movement's base pose — reading
+  `millis()` directly makes every toggle jump. The cam only moves while it is
+  **on**: with it off every cam-rendered view is its base pose (no frozen delta, no
+  leftover manual orientation, base focal length), and toggling off resets the
+  offset state (delta phase, type anchor, manual pose) so toggling on resumes from
+  the base pose without a jump. Off = base is what makes the settled cam-rendered
+  views agree with the fit3 landing / journey / morph lists — a frozen offset or a
+  stale manual pose turned the settled view into a rotated/rescaled copy of the
+  hand-off frame (the "zoom jump" on `next`).
+- **`restore()` and `applyConfig()` must apply the SAME config keys.** They are
+  separate functions (localStorage autosave vs "load json") with different
+  indentation, so a bulk edit added a new key (the MIDI device, the rotation
+  ADSR) to one of them and silently dropped it from the other — the device
+  looked "not saved" on reload while load-json worked. When adding a config
+  key, touch both functions.
 - **Phase-scoped controls.** The i family hides the camera group and keeps the
   default flat view; transitions show phase groups (1 attract / 2 settle / 3 grow)
   with an active indicator, inactive phases greyed but still clickable. Keep camera
@@ -289,8 +537,10 @@ touching navigation, the camera, or transitions.
 ## 8. open questions / next steps
 
 - Port iv · v · vi into the registry (and decide their visual language).
-- Decide whether iii should reuse the ii→iii transition's aligned embedding so
-  `transition(t=1) → iii` is literally the same image plus dashes.
+- ~~Decide whether iii should reuse the ii→iii transition's aligned embedding so
+  `transition(t=1) → iii` is literally the same image plus dashes.~~ **Done:** the
+  shared skeleton (`buildAlign`) makes iii and the ii→iii fold one topology; the
+  hinge ramp + pose settle make `transition(t=1)` literally the iii view.
 - Whether the i→ii morph should preserve branch correspondence (like ii→iii)
   instead of the resampled field-match.
 - Fold the locked system into the final A4 booklet (page order / imposition TBD).
