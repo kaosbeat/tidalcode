@@ -781,51 +781,83 @@ function terInit(mode) {
   } else {
     segs.forEach((s, i) => { if (s.par != null && s.par >= 0) (kids[s.par] = kids[s.par] || []).push(i); });
   }
-  ter = { mode, seed, segs, kids, casc: [], tags: [], caps: [], eng: terEng(), last: performance.now(), acc: 0, clay, cage: terCage(segs, clay) };
+  // the start state must be a PERFECT copy of iv-col-v's last frame: besides the
+  // piece bodies (segs), keep the fragment alphas, the world leaf→centre hand-off
+  // lines and the suggested-cube runs the end scene drew, so v's first frame is
+  // exactly that frame and the cage builds out of it
+  let copy = null;
+  if (clay === 'iv-col-v' && cv && cv.pieces && cv.pieces.length) {
+    copy = { frags: [], leaves: [], centre: cv.cube ? cv.cube.c.slice() : null, runs: [] };
+    cv.pieces.forEach((p) => {
+      p.frags.forEach((f) => {
+        if (f.gone) return;
+        f.segs.forEach((sg) => copy.frags.push({
+          a: [sg.a[0] + f.pos[0], sg.a[1] + f.pos[1], sg.a[2] + f.pos[2]],
+          b: [sg.b[0] + f.pos[0], sg.b[1] + f.pos[1], sg.b[2] + f.pos[2]],
+          alpha: f.alpha,
+        }));
+      });
+      cvLeaves(p.local).forEach((lf) => {
+        const w = cvQRot(p.q, lf);
+        copy.leaves.push([w[0] + p.pos[0], w[1] + p.pos[1], w[2] + p.pos[2]]);
+      });
+    });
+    const runs = cv.edgeRuns || cvEdgeRuns();
+    copy.runs = runs.map((r) => [r[0].slice(), r[1].slice()]);
+  }
+  ter = { mode, seed, segs, kids, copy, casc: [], tags: [], caps: [], eng: terEng(), last: performance.now(), acc: 0, clay, cage: terCage(segs, clay) };
 }
 
-// the cage: the cube the pieces reorganised into, subdivided into a straight
-// wireframe grid (n×n×n cells: 3 axes × (n+1)² lines, cube edges included). Every
-// line organises on entry out of its radial core connection (leaf → centre, the
-// iv-col-v handoff) onto its lattice position, and stays tethered to the core
-// until a note-on frees it — self-preservation: the lines leave the collapsing
-// core and join the cage that guards the tree parts
+// the cage: the cube the pieces reorganised into — SHELL ONLY, no internal
+// lattice. The 12 cube edges start life as radial core connections (the iv-col-v
+// handoff: a sampled clay midpoint → the centre); each note-on spends one of
+// them, easing it out of its core connection onto its cube edge. The cage is
+// built line by line, never auto-organised on entry, and the build order is a
+// seeded shuffle so the frame assembles organically rather than axis by axis
 function terCage(segs, clay) {
   if (!clay || !segs.length) return null;
   let mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
   segs.forEach((s) => { [s.a, s.b].forEach((p) => { for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], p[k]); mx[k] = Math.max(mx[k], p[k]); } }); });
   const c = [(mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2, (mn[2] + mx[2]) / 2];
   const h = (Math.max(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]) / 2) * 1.15;
-  const n = 3;
   const lines = [];
+  // 12 cube edges: 3 axis directions × 4 (u,v) corner offsets — the shell only
   for (let ax = 0; ax < 3; ax++) {
     const u = (ax + 1) % 3, v = (ax + 2) % 3;
-    for (let i = 0; i <= n; i++) for (let j = 0; j <= n; j++) {
+    for (const su of [-1, 1]) for (const sv of [-1, 1]) {
       const a = [0, 0, 0], b = [0, 0, 0];
       a[ax] = c[ax] - h; b[ax] = c[ax] + h;
-      a[u] = b[u] = c[u] - h + (2 * h * i) / n;
-      a[v] = b[v] = c[v] - h + (2 * h * j) / n;
-      lines.push({ a, b, tether: 1, rel: -1 });
+      a[u] = b[u] = c[u] + su * h;
+      a[v] = b[v] = c[v] + sv * h;
+      lines.push({ a, b, tStart: -1 });
     }
   }
-  // the radial core connections the lines organise out of: sampled segment
-  // midpoints → centre, distributed over the whole clay
+  // the radial core connections the edges are spent from: sampled segment
+  // midpoints → centre, distributed over the whole clay (the iv-col-v handoff)
   const core = [];
-  const step = Math.max(1, Math.floor(segs.length / 48));
-  for (let i = 0; i < segs.length && core.length < 48; i += step) {
+  const step = Math.max(1, Math.floor(segs.length / 12));
+  for (let i = 0; i < segs.length && core.length < 12; i += step) {
     const s = segs[i];
     core.push([(s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2, (s.a[2] + s.b[2]) / 2]);
   }
-  if (!core.length) core.push(c);
-  return { c, h, lines, core, t0: performance.now() };
+  while (core.length < lines.length) core.push(c.slice());
+  lines.forEach((ln, k) => { ln.core = core[k]; });
+  // the order note-ons spend the edges in: a seeded shuffle of the 12 slots
+  const order = lines.map((_, k) => k);
+  const rng = mulberry32((seed ^ 0x5) >>> 0);
+  for (let i = order.length - 1; i > 0; i--) { const j = (rng() * (i + 1)) | 0; const t = order[i]; order[i] = order[j]; order[j] = t; }
+  return { c, h, lines, order, built: 0 };
 }
-// self-preservation: one note-on moves one tethered cage line away from the core
-function terSelfPreserve() {
+// self-preservation, repurposed: each note-on spends one core connection — the
+// next unbuilt cube edge (in the seeded build order) leaves its radial core
+// connection and eases onto the cage. The tree is not tethered; the cage is
+// built from the core's own connections, one note at a time
+function terBuildCage() {
   if (!ter || !ter.cage) return;
-  const tied = ter.cage.lines.filter((ln) => ln.tether > 0 && ln.rel < 0);
-  if (!tied.length) return;
-  const ln = tied[(Math.random() * tied.length) | 0];
-  ln.rel = performance.now();
+  const cage = ter.cage;
+  if (cage.built >= cage.lines.length) return;
+  cage.lines[cage.order[cage.built]].tStart = performance.now();
+  cage.built++;
 }
 
 // one avalanche: a connected front grows step by step; children are dropped at
@@ -853,6 +885,9 @@ function terSegs(mode) {
   ter.last = now;
   const out = [];
   if (mode === 'eng') {
+    // terminal state: the cage is complete — all 12 shell edges built and static,
+    // no note-on needed; the engram persists inside the finished frame
+    if (ter.cage) ter.cage.lines.forEach((ln) => out.push({ a: ln.a, b: ln.b, color: CV_ACCENT, alpha: 0.8 }));
     ter.eng.ord.forEach((s) => out.push({ a: s.a, b: s.b, alpha: 0.5 }));
     ter.eng.cha.forEach((s, i) => {
       const w = Math.sin(now * 0.003 + i * 1.7) * 9;
@@ -862,27 +897,33 @@ function terSegs(mode) {
     return out;
   }
   ter.segs.forEach((s) => out.push({ a: s.a, b: s.b, dash: s.dash, alpha: 0.22 }));
-  // the cage (v's first step): the accent lines organise out of their radial core
-  // connections onto the cube's subdivided wireframe — straight, centred, guarding
-  // the tree parts — and stay tethered to the core until a note-on frees them
-  // (self-preservation); the highlight cascade moved to synaptic tagging
+  // the cage (v's first step): shell-only cube frame, built line by line. Every
+  // unbuilt edge waits as its radial core connection (clay midpoint → centre, the
+  // iv-col-v handoff); a note-on spends one, easing it onto its cube edge. Once a
+  // edge leaves the core for the cage it picks up the recycled xyz noise (the
+  // anim drift mechanism, 3-axis) so the frame shimmers instead of sitting dead
+  // straight; the highlight cascade moved to synaptic tagging
   if (mode === 'base' && ter.cage) {
-    const u = Math.min(1, (now - ter.cage.t0) / 1600);
-    const e = u * u * (3 - 2 * u);
-    ter.cage.lines.forEach((ln, k) => {
-      const src = ter.cage.core[k % ter.cage.core.length];
-      out.push({
-        a: [src[0] + (ln.a[0] - src[0]) * e, src[1] + (ln.a[1] - src[1]) * e, src[2] + (ln.a[2] - src[2]) * e],
-        b: [src[0] + (ln.b[0] - src[0]) * e, src[1] + (ln.b[1] - src[1]) * e, src[2] + (ln.b[2] - src[2]) * e],
-        color: CV_ACCENT, alpha: 0.9,
-      });
-      if (ln.rel >= 0) ln.tether = Math.max(0, 1 - (now - ln.rel) / 500);
-      if (ln.tether > 0.01) {
-        out.push({
-          a: [(ln.a[0] + ln.b[0]) / 2, (ln.a[1] + ln.b[1]) / 2, (ln.a[2] + ln.b[2]) / 2],
-          b: ter.cage.c, color: CV_ACCENT, alpha: 0.35 * ln.tether,
-        });
+    const cage = ter.cage;
+    const tt = (now / 1000 - animT0) * animSpeed;
+    const wA = animMode !== 'off' ? animAmount * 20 : 0;
+    cage.lines.forEach((ln, k) => {
+      const P = ln.core, C = cage.c;
+      let A, B, alpha;
+      if (ln.tStart < 0) {
+        A = P; B = C; alpha = 0.4; // unbuilt: the radial core connection, clean
+      } else {
+        const u = Math.min(1, (now - ln.tStart) / 600);
+        const e = u * u * (3 - 2 * u);
+        A = [P[0] + (ln.a[0] - P[0]) * e, P[1] + (ln.a[1] - P[1]) * e, P[2] + (ln.a[2] - P[2]) * e];
+        B = [C[0] + (ln.b[0] - C[0]) * e, C[1] + (ln.b[1] - C[1]) * e, C[2] + (ln.b[2] - C[2]) * e];
+        alpha = u >= 1 ? 0.8 : 0.95;
+        if (wA > 0) {
+          A = [A[0] + noise1(k * 3, tt) * wA, A[1] + noise1(k * 3 + 41, tt) * wA, A[2] + noise1(k * 3 + 82, tt) * wA];
+          B = [B[0] + noise1(k * 3 + 17, tt) * wA, B[1] + noise1(k * 3 + 58, tt) * wA, B[2] + noise1(k * 3 + 99, tt) * wA];
+        }
       }
+      out.push({ a: A, b: B, color: CV_ACCENT, alpha });
     });
   }
   // avalanches
@@ -1120,6 +1161,82 @@ function hatch(sd, o = HATCH_CLEAN) {
       out.push({ a: [x - dx, y - dy], b: [x + dx, y + dy], dash: false });
     }
   return out;
+}
+
+// ---- i family : MIDI-driven rotation — uniform, or a radial wave from chords ----
+// a note-on starts one ADSR voice (tracked per note number, like the alignment
+// rotation). With a single voice sounding the WHOLE field turns uniformly; with two
+// or more the turn becomes a radial wave: every element's envelope is delayed by its
+// distance from the canvas centre (r / wave speed), so the rotation starts at the
+// centre and travels outwards, the ADSR respected at every radius. Note-off eases the
+// voice's speed to zero over the release while the field HOLDS the angle it reached.
+// The same radius always turns by the same angle, so the field stays symmetric and
+// never noisy; one direction per gesture (a fresh trigger picks a new sense, the
+// notes of a chord share it) so opposing voices never cancel each other out.
+const hatchCtl = { speed: 30, attack: 0.5, decay: 0.5, sustain: 0.6, release: 0.8, wave: 600 };
+const hatchRot = { voices: [], notes: {}, dir: 1 };
+let hatchAng = null; // accumulated per-element rotation (rad), rebuilt with the field
+
+function hatchReset() {
+  hatchRot.voices = [];
+  hatchRot.notes = {};
+  hatchAng = null;
+}
+
+// the ADSR speed multiplier at age `age`: attack ramps 0→1, decay eases into
+// sustain, then sustain holds — the same shape as the alignment envelope
+function hatchM(age) {
+  const a = hatchCtl.attack, d = hatchCtl.decay;
+  if (age < a) return a > 0 ? age / a : 1;
+  if (age < a + d) return 1 + (hatchCtl.sustain - 1) * (d > 0 ? (age - a) / d : 1);
+  return hatchCtl.sustain;
+}
+
+// one voice's angular speed at its effective age `tau` (= t - t0 - radius delay):
+// before the wave front arrives (tau < 0) the element has not started turning; while
+// the note sounds it follows the ADSR; after note-off it eases from the speed the
+// envelope reached at note-off down to zero over the release
+function hatchVel(v, tau) {
+  if (tau < 0) return 0;
+  const sp = hatchCtl.speed / 100; // slider 5..200 -> 0.05..2 rad/s (the alignment convention)
+  if (v.offT == null) return v.dir * sp * hatchM(tau);
+  const rel = v.offT - v.t0;
+  if (tau < rel) return v.dir * sp * hatchM(tau);
+  const rt = tau - rel;
+  if (rt >= hatchCtl.release) return 0;
+  return v.dir * sp * hatchM(rel) * (1 - rt / hatchCtl.release);
+}
+
+// advance the field's rotation one frame: integrate every voice's speed into the
+// per-element angle. Uniform while one voice sounds, a radial wave while two or more
+// do (the delay is the element's distance from the centre over the wave speed). Voices
+// whose release has fully landed are pruned — their angle is held in hatchAng.
+function hatchRotStep(list, t, dt) {
+  const n = list.length;
+  if (!hatchAng || hatchAng.length !== n) hatchAng = new Float32Array(n);
+  const waveSpeed = Math.max(50, hatchCtl.wave);
+  const maxDelay = Math.hypot(W / 2, H / 2) / waveSpeed;
+  hatchRot.voices = hatchRot.voices.filter((v) => v.offT == null || t < v.offT + maxDelay + hatchCtl.release + 0.1);
+  if (!hatchRot.voices.length) return;
+  const vs = hatchRot.voices;
+  if (vs.length < 2) {
+    // one voice: every element shares the same speed — a uniform rotation
+    let dv = 0;
+    for (let k = 0; k < vs.length; k++) dv += hatchVel(vs[k], t - vs[k].t0);
+    if (dv) { const da = dv * dt; for (let e = 0; e < n; e++) hatchAng[e] += da; }
+    return;
+  }
+  // two or more: each element's envelope is delayed by its radius over the wave
+  // speed, so the turn starts at the centre and travels outwards
+  const cx = W / 2, cy = H / 2;
+  for (let e = 0; e < n; e++) {
+    const p = list[e];
+    const mx = (p.a[0] + p.b[0]) / 2 - cx, my = (p.a[1] + p.b[1]) / 2 - cy;
+    const d = Math.sqrt(mx * mx + my * my) / waveSpeed;
+    let dv = 0;
+    for (let k = 0; k < vs.length; k++) dv += hatchVel(vs[k], t - vs[k].t0 - d);
+    if (dv) hatchAng[e] += dv * dt;
+  }
 }
 
 // ---- shared ii / iii skeleton : one topology, two embeddings ----
@@ -3580,6 +3697,10 @@ function navigateRaw(target) {
   camFreezeHandoff();
   snapUse(target);
   movement = target;
+  // the i family's MIDI rotation is per-visit: entering or leaving the hatch field
+  // clears the triggered voices and the held angles, so no voice can carry a stale
+  // t0 back into a later scene (regen clears it too)
+  if (HATCH_KEYS.has(target) || HATCH_KEYS.has(fromKey)) hatchReset();
   // per-scene camera preset: recall the assignment saved for this scene
   const pnScene = camScene[movement];
   if (pnScene && camPresets[pnScene]) camApplyPreset(pnScene);
@@ -3858,6 +3979,10 @@ function syncTransUI() {
   // branch buttons themselves belong to the base alignment view only
   const rg = document.getElementById('rotgrp');
   if (rg) rg.style.display = (movement === 'iii' || movement === 'iii-abl') ? 'flex' : 'none';
+  // the hatch field's rotation envelope belongs to the i family: a note turns the
+  // whole field uniformly, a chord waves it out from the centre
+  const hg = document.getElementById('hatchgrp');
+  if (hg) hg.style.display = HATCH_KEYS.has(movement) ? 'flex' : 'none';
   const rgLabel = rg && rg.querySelector('.glabel');
   if (rgLabel) rgLabel.textContent = movement === 'iii-abl' ? 'abliteration · slide envelope' : 'alignment · branch rotation';
   for (let k = 1; k <= 3; k++) {
@@ -3964,6 +4089,26 @@ function onMidi(e) {
     midiAgg.n++;
     midiAgg.tLast = t;
   }
+  // the i family: a note-on starts one ADSR rotation voice (per note number); a
+  // single voice turns the whole field uniformly, two or more turn it as a radial
+  // wave from the centre outwards. Note-off releases the voice that note started;
+  // the field holds the angle it reached. A fresh gesture (nothing sounding) picks a
+  // new rotation sense; the notes of a chord share it so they never cancel out.
+  if (HATCH_KEYS.has(movement)) {
+    if (hi === 0x90 && vel > 0) {
+      if (!hatchRot.notes[note]) {
+        if (!hatchRot.voices.some((v) => v.offT == null)) hatchRot.dir = Math.random() < 0.5 ? 1 : -1;
+        const v = { t0: millis() / 1000, dir: hatchRot.dir, offT: null };
+        hatchRot.notes[note] = v;
+        hatchRot.voices.push(v);
+      }
+    } else if (hi === 0x80 || (hi === 0x90 && vel === 0)) {
+      const v = hatchRot.notes[note];
+      if (v && v.offT == null) v.offT = millis() / 1000;
+      delete hatchRot.notes[note];
+    }
+    return;
+  }
   // the live tree: a note-on starts a chew at a leaf branch and an accent
   // regrow at another joint; a note-off releases: accent fades to ink and the
   // leftover budget regrows. There is no auto trigger for the tree.
@@ -4040,10 +4185,10 @@ function onMidi(e) {
     vectHop(false);
     return;
   }
-  // termination: the first step is the cage — a note-on is self-preservation,
-  // moving one tethered line away from the core into the cage; in the avalanche
-  // track note-ons fire a cascade; in the tagging scene they are the later event
-  // that captures a mark; the engram re-places its knot
+  // termination: the first step is the cage — a note-on spends one core
+  // connection, easing the next unbuilt cube edge out of the core onto the frame;
+  // in the avalanche track note-ons fire a cascade; in the tagging scene they are
+  // the later event that captures a mark; the engram re-places its knot
   if (movement === 'v-av') {
     if (hi !== 0x90 || vel === 0) return;
     terCascade();
@@ -4051,7 +4196,7 @@ function onMidi(e) {
   }
   if (movement === 'v') {
     if (hi !== 0x90 || vel === 0) return;
-    terSelfPreserve();
+    terBuildCage();
     return;
   }
   if (movement === 'v-tag') {
@@ -4448,10 +4593,10 @@ const ENTRIES = [
   // V · termination
   // V · termination: the settled tree as residual structure plus the final modes
   // (cascades / tags / engram); provisional scenes, see the v/vi engine block
-  { key: 'v', label: 'v · termination', anim: { mode: 'off', speed: 0, amount: 0 }, build: (sd) => fit3(treeIII(sd), CAM_III, W, H, 60), build3: () => terSegs('base') },
-  { key: 'v-tag', label: 'synaptic tagging', indent: 1, anim: { mode: 'off', speed: 0, amount: 0 }, build: (sd) => fit3(treeIII(sd), CAM_III, W, H, 60), build3: () => terSegs('tag') },
-  { key: 'v-av', label: 'neuronal avalanche', indent: 1, anim: { mode: 'off', speed: 0, amount: 0 }, build: (sd) => fit3(treeIII(sd), CAM_III, W, H, 60), build3: () => terSegs('av') },
-  { key: 'v-eng', label: 'criticality engram', indent: 1, anim: { mode: 'off', speed: 0, amount: 0 }, build: (sd) => fit3(treeIII(sd), CAM_III, W, H, 60), build3: () => terSegs('eng') },
+  { key: 'v', label: 'v · termination', anim: { mode: 'xyz', speed: 30, amount: 15 }, build: (sd) => fit3(treeIII(sd), CAM_III, W, H, 60), build3: () => terSegs('base') },
+  { key: 'v-tag', label: 'synaptic tagging', indent: 1, anim: { mode: 'xyz', speed: 30, amount: 15 }, build: (sd) => fit3(treeIII(sd), CAM_III, W, H, 60), build3: () => terSegs('tag') },
+  { key: 'v-av', label: 'neuronal avalanche', indent: 1, anim: { mode: 'xyz', speed: 30, amount: 15 }, build: (sd) => fit3(treeIII(sd), CAM_III, W, H, 60), build3: () => terSegs('av') },
+  { key: 'v-eng', label: 'criticality engram', indent: 1, anim: { mode: 'xyz', speed: 30, amount: 15 }, build: (sd) => fit3(treeIII(sd), CAM_III, W, H, 60), build3: () => terSegs('eng') },
   // VI · epoch / apophasis
   { key: 'vi', label: 'vi · epoch', anim: { mode: 'off', speed: 0, amount: 0 }, build: (sd) => fit3(treeFreeII(sd), treePose(), W, H, 60), build3: () => epSegs('soup') },
   { key: 'vi-soup', label: 'model soup', indent: 1, anim: { mode: 'off', speed: 0, amount: 0 }, build: (sd) => fit3(treeFreeII(sd), treePose(), W, H, 60), build3: () => epSegs('soup') },
@@ -4522,6 +4667,7 @@ function regen(sd, rest) {
   rotVel[0] = rotVel[1] = rotVel[2] = 0;
   rotVoice[0] = rotVoice[1] = rotVoice[2] = false;
   rotCtl.which = -1;
+  hatchReset(); // the hatch field starts pristine: no triggered voices, no held angle
   // as-is leave-save: whenever the scene is replaced (journey / fade regen), the
   // current model is saved as this step's end state first, so the next scene's
   // clay is exactly what was on screen at the cut
@@ -5006,6 +5152,14 @@ function setup() {
     const el = document.getElementById(id);
     if (el) el.oninput = () => { rotCtl[key] = +el.value; persist(); };
   });
+  // the i family's rotation envelope: one note turns the whole field, a chord
+  // waves it out from the centre (the wave slider is the front's outward speed)
+  const hs = document.getElementById('hrotspd');
+  if (hs) hs.oninput = () => { hatchCtl.speed = +hs.value; persist(); };
+  [['hratk', 'attack'], ['hrdec', 'decay'], ['hrsus', 'sustain'], ['hrrel', 'release'], ['hrwav', 'wave']].forEach(([id, key]) => {
+    const el = document.getElementById(id);
+    if (el) el.oninput = () => { hatchCtl[key] = +el.value; persist(); };
+  });
   const ab = document.getElementById('ablparts');
   if (ab) ab.oninput = () => {
     ablSplit = +ab.value;
@@ -5369,6 +5523,7 @@ function currentConfig() {
     seed,
     midi: { id: midiPortId, name: midiName },
     rot: { speed: rotCtl.speed, attack: rotCtl.attack, decay: rotCtl.decay, sustain: rotCtl.sustain, release: rotCtl.release },
+    hatch: { speed: hatchCtl.speed, attack: hatchCtl.attack, decay: hatchCtl.decay, sustain: hatchCtl.sustain, release: hatchCtl.release, wave: hatchCtl.wave },
     abl: { split: ablSplit, palette: ablPalette, lw: ablDottedLW },
     vect: { size: vectCtl.size, forks: vectCtl.forks, grid: vectCtl.grid, orient: vectCtl.orient, palette: vectCtl.palette, build: vectCtl.build },
     v: { rate: terCtl.rate },
@@ -5474,6 +5629,14 @@ function applyConfig(c) {
     const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
     set('rotspeed', rotCtl.speed); set('rotatk', rotCtl.attack); set('rotdec', rotCtl.decay);
     set('rotsus', rotCtl.sustain); set('rotrel', rotCtl.release);
+  }
+  if (c.hatch) {
+    ['speed', 'attack', 'decay', 'sustain', 'release', 'wave'].forEach((key) => {
+      if (typeof c.hatch[key] === 'number') hatchCtl[key] = c.hatch[key];
+    });
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+    set('hrotspd', hatchCtl.speed); set('hratk', hatchCtl.attack); set('hrdec', hatchCtl.decay);
+    set('hrsus', hatchCtl.sustain); set('hrrel', hatchCtl.release); set('hrwav', hatchCtl.wave);
   }
   if (c.pal) applyPalette(c.pal);
   if (c.abl) {
@@ -5589,6 +5752,14 @@ function restore() {
       set('rotspeed', rotCtl.speed); set('rotatk', rotCtl.attack); set('rotdec', rotCtl.decay);
       set('rotsus', rotCtl.sustain); set('rotrel', rotCtl.release);
   if (c.pal) applyPalette(c.pal);
+    }
+    if (c.hatch) {
+      ['speed', 'attack', 'decay', 'sustain', 'release', 'wave'].forEach((key) => {
+        if (typeof c.hatch[key] === 'number') hatchCtl[key] = c.hatch[key];
+      });
+      const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+      set('hrotspd', hatchCtl.speed); set('hratk', hatchCtl.attack); set('hrdec', hatchCtl.decay);
+      set('hrsus', hatchCtl.sustain); set('hrrel', hatchCtl.release); set('hrwav', hatchCtl.wave);
     }
     if (c.abl) {
       if (typeof c.abl.split === 'number') {
@@ -5717,9 +5888,27 @@ function ambient(p, i, t) {
   else if (animMode === 'xy') {
     const dx = noise1(i, tt) * animAmount * 20, dy = noise1(i + 97, tt) * animAmount * 20;
     a = [p.a[0] + dx, p.a[1] + dy]; b = [p.b[0] + dx, p.b[1] + dy];
+  } else if (animMode === 'xyz') {
+    // the 2D screens have no z: xyz drifts like xy here; the v cage carries the
+    // true 3-axis version in terSegs (its lines live in world space)
+    const dx = noise1(i, tt) * animAmount * 20, dy = noise1(i + 97, tt) * animAmount * 20;
+    a = [p.a[0] + dx, p.a[1] + dy]; b = [p.b[0] + dx, p.b[1] + dy];
   } else if (animMode === 'scale') {
     const s = 1 + noise1(i, tt) * animAmount * 0.3;
-    a = [cx + (p.a[0] - cx) * s, cy + (p.a[1] - cy) * s]; b = [cx + (p.b[0] - cx) * s, cy + (p.b[1] - cy) * s];
+    a = [cx + (a[0] - cx) * s, cy + (a[1] - cy) * s]; b = [cx + (b[0] - cx) * s, cy + (b[1] - cy) * s];
+  }
+  // the i family's MIDI rotation: the element turns by its accumulated angle (the
+  // same radius always turns by the same angle, so a chord's wave stays symmetric).
+  // Rotating around the element's CURRENT centre composes with any ambient mode.
+  if (HATCH_KEYS.has(movement) && hatchAng && i < hatchAng.length) {
+    const ha = hatchAng[i];
+    if (ha) {
+      const hx = (a[0] + b[0]) / 2, hy = (a[1] + b[1]) / 2;
+      const hc = Math.cos(ha), hs = Math.sin(ha);
+      const na = [hx + (a[0] - hx) * hc - (a[1] - hy) * hs, hy + (a[0] - hx) * hs + (a[1] - hy) * hc];
+      const nb = [hx + (b[0] - hx) * hc - (b[1] - hy) * hs, hy + (b[0] - hx) * hs + (b[1] - hy) * hc];
+      a = na; b = nb;
+    }
   }
   // length field scales the stroke around its centre (independent of motion).
   // rotation uses a sine centred on the base size: smooth and wrap-continuous
@@ -6043,6 +6232,10 @@ function drawScene() {
     return;
   }
   list = currentList();
+  // the i family's MIDI rotation: integrate the note-triggered voices into the
+  // per-element angle before the ambient pass draws them (held angles keep turning
+  // the field after the last note, so the pass runs whenever any voice is live)
+  if (HATCH_KEYS.has(movement) && Array.isArray(list) && hatchRot.voices.length) hatchRotStep(list, nowS, dt);
   // the camera re-projects the whole view around the focus when enabled; iii passes
   // its canonical (unrotated) framing as the fit envelope's release target
   if (camActiveNow() && Array.isArray(list)) list = camRender(currentWorldSegs(list), movement === 'iii' ? canonIII : null);
@@ -6342,10 +6535,8 @@ const LOG_METRICS = {
     const rows = [];
     const cage = ter.cage;
     if (cage) {
-      const lines = cage.lines;
-      const freed = lines.filter((ln) => ln.rel >= 0).length;
-      rows.push(['cage', lines.length], ['tethers', freed + '/' + lines.length],
-        ['organize', Math.min(1, (performance.now() - cage.t0) / 1600).toFixed(2)]);
+      const built = cage.lines.filter((ln) => ln.tStart >= 0).length;
+      rows.push(['cage', cage.lines.length], ['built', built + '/' + cage.lines.length]);
     }
     rows.push(['casc', ter.casc.length], ['lit', ter.casc.reduce((n, c) => n + c.lit.size, 0)],
       ['tags', ter.tags.length], ['caps', ter.caps.length]);
