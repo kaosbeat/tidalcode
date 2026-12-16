@@ -342,9 +342,24 @@ contracted extent iv→v→vi.
   = more chaotic. Track navigation between any two of these — in both directions —
   is a per-element rotation tween from the field you are *leaving*; on completion
   the target field is committed to `prims`, so the view never snaps back to a stale
-  frame. `navigate()` clears the tween / fade / journey / seq flags on every branch,
-  so a stale mode can never keep `draw()` in the wrong branch (which previously left
-  the canvas blank when entering a morph mid-tween).
+   frame. `navigate()` clears the tween / fade / journey / seq flags on every branch,
+   so a stale mode can never keep `draw()` in the wrong branch (which previously left
+   the canvas blank when entering a morph mid-tween).
+   **MIDI rotation**: a note-on starts one ADSR voice (`hatchRot`, tracked per note
+   number, like the alignment rotation). A single voice turns the WHOLE field
+   uniformly; two or more turn it as a **radial wave** — every element's envelope is
+   delayed by its distance from the canvas centre over `hatchCtl.wave`, so the turn
+   starts at the centre and travels outwards with the ADSR respected at every radius
+   (the same radius always turns by the same angle: symmetric, never noisy). Note-off
+   eases the voice's speed to zero over the release and the field HOLDS the angle it
+   reached (`hatchAng`, a per-element Float32Array). One direction per gesture — a
+   fresh trigger re-rolls `hatchRot.dir`, the notes of a chord share it — so opposing
+   voices never cancel. `hatchRotStep` integrates the voices per frame (only while a
+   voice is live; a uniform single voice computes its speed once), `ambient()` applies
+   the per-element angle around each element's current centre (composing with any
+   motion mode), and `hatchReset()` on scene entry/leave and on regen keeps the field
+   pristine. `#hatchgrp` (speed / attack / decay / sustain / release / wave) is
+   `.scctl` (per-scene memory, CC-learnable) and persists as `hatch`.
 - **ii · training** — the FREE embedding of the shared ii/iii skeleton
   (`buildAlign`): three primaries from the origin with the same topology and
   lengths as iii, but every branch points wherever it grew (free, jittered

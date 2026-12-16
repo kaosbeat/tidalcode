@@ -896,32 +896,39 @@ function terSegs(mode) {
     ter.eng.knot.forEach((s) => out.push({ a: s.a, b: s.b, width: 2, alpha: 1 }));
     return out;
   }
-  ter.segs.forEach((s) => out.push({ a: s.a, b: s.b, dash: s.dash, alpha: 0.22 }));
-  // the cage (v's first step): shell-only cube frame, built line by line. Every
-  // unbuilt edge waits as its radial core connection (clay midpoint → centre, the
-  // iv-col-v handoff); a note-on spends one, easing it onto its cube edge. Once a
-  // edge leaves the core for the cage it picks up the recycled xyz noise (the
-  // anim drift mechanism, 3-axis) so the frame shimmers instead of sitting dead
-  // straight; the highlight cascade moved to synaptic tagging
+  if (mode === 'base' && ter.copy) {
+    // the exact copy of iv-col-v's end state: piece bodies at full alpha, the
+    // surviving fragments, the leaf→centre hand-off lines and the suggested-cube
+    // runs — v's first frame IS that scene's last frame, and the cage builds out
+    // of it rather than replacing it
+    ter.segs.forEach((s) => out.push({ a: s.a, b: s.b, dash: s.dash, alpha: 1 }));
+    ter.copy.frags.forEach((f) => out.push({ a: f.a, b: f.b, alpha: f.alpha }));
+    if (ter.copy.centre) ter.copy.leaves.forEach((lf) => out.push({ a: lf, b: ter.copy.centre, color: CV_ACCENT, alpha: 1 }));
+    ter.copy.runs.forEach((r) => out.push({ a: r[0], b: r[1], color: CV_ACCENT, alpha: 1 }));
+  } else {
+    ter.segs.forEach((s) => out.push({ a: s.a, b: s.b, dash: s.dash, alpha: 0.22 }));
+  }
+  // the cage (v's first step): shell-only cube frame, built line by line. The
+  // unbuilt edges draw nothing — the copied hand-off lines are their core
+  // connections; a note-on spends one, easing it onto its cube edge. Once an edge
+  // leaves the core for the cage it picks up the recycled xyz noise (the anim
+  // drift mechanism, 3-axis) so the frame shimmers; the highlight cascade moved
+  // to synaptic tagging
   if (mode === 'base' && ter.cage) {
     const cage = ter.cage;
     const tt = (now / 1000 - animT0) * animSpeed;
     const wA = animMode !== 'off' ? animAmount * 20 : 0;
     cage.lines.forEach((ln, k) => {
+      if (ln.tStart < 0) return; // unbuilt: the copy's hand-off lines stand in
       const P = ln.core, C = cage.c;
-      let A, B, alpha;
-      if (ln.tStart < 0) {
-        A = P; B = C; alpha = 0.4; // unbuilt: the radial core connection, clean
-      } else {
-        const u = Math.min(1, (now - ln.tStart) / 600);
-        const e = u * u * (3 - 2 * u);
-        A = [P[0] + (ln.a[0] - P[0]) * e, P[1] + (ln.a[1] - P[1]) * e, P[2] + (ln.a[2] - P[2]) * e];
-        B = [C[0] + (ln.b[0] - C[0]) * e, C[1] + (ln.b[1] - C[1]) * e, C[2] + (ln.b[2] - C[2]) * e];
-        alpha = u >= 1 ? 0.8 : 0.95;
-        if (wA > 0) {
-          A = [A[0] + noise1(k * 3, tt) * wA, A[1] + noise1(k * 3 + 41, tt) * wA, A[2] + noise1(k * 3 + 82, tt) * wA];
-          B = [B[0] + noise1(k * 3 + 17, tt) * wA, B[1] + noise1(k * 3 + 58, tt) * wA, B[2] + noise1(k * 3 + 99, tt) * wA];
-        }
+      const u = Math.min(1, (now - ln.tStart) / 600);
+      const e = u * u * (3 - 2 * u);
+      let A = [P[0] + (ln.a[0] - P[0]) * e, P[1] + (ln.a[1] - P[1]) * e, P[2] + (ln.a[2] - P[2]) * e];
+      let B = [C[0] + (ln.b[0] - C[0]) * e, C[1] + (ln.b[1] - C[1]) * e, C[2] + (ln.b[2] - C[2]) * e];
+      const alpha = u >= 1 ? 0.8 : 0.95;
+      if (wA > 0) {
+        A = [A[0] + noise1(k * 3, tt) * wA, A[1] + noise1(k * 3 + 41, tt) * wA, A[2] + noise1(k * 3 + 82, tt) * wA];
+        B = [B[0] + noise1(k * 3 + 17, tt) * wA, B[1] + noise1(k * 3 + 58, tt) * wA, B[2] + noise1(k * 3 + 99, tt) * wA];
       }
       out.push({ a: A, b: B, color: CV_ACCENT, alpha });
     });
