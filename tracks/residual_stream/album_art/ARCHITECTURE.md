@@ -15,6 +15,10 @@ style, and structure.
   The hypothesis motif (filled square + tick, `#|`) sits at the root in i and
   returns identical in vi. The loop must stay visible in the art, not just the
   track list.
+- **The story is the golden standard.** The full per-movement and per-track narrative —
+  what each piece *means*, with the provenance of every title — lives in
+  `VISUAL-LANGUAGE.md` · *the story (golden standard)*; every visual reading in both
+  sources of truth is downstream of it, and where they diverge the story wins.
 - **Bridges.** Every state keeps a trace of the previous one (a surviving glyph,
   a removed primary, a contracted extent), so the metamorphosis is legible.
 - **Black / white only.** No grey, no opacity. Presence = solid stroke.
@@ -33,6 +37,7 @@ album_art/
   albumart.md            # the original chat transcript / idea history
   old design/            # superseded lattice-v3 proof (reference only)
   ARCHITECTURE.md        # this doc
+  VISUAL-LANGUAGE.md     # the *what*: visual language, animation & the story
   redesign/
     generate.mjs         # SOURCE OF TRUTH for static art (node ESM generator)
     proof.html           # generated: six states + track list (review doc)
@@ -65,7 +70,7 @@ identical formula and seed, so the static figure and the live sketch match.
 - **Seeded RNG only.** `mulberry32(seed)`. Never `Math.random` inside a builder —
   the same seed must always reproduce the same image. (p5's *regen* button may
   pick a new random seed, but drawing stays seed-deterministic.)
-- **Virtual canvas `1000 × 800`.** All geometry lives in this space; a bbox-fit
+- **Virtual canvas `1000 × 1000` (square).** All geometry lives in this space; a bbox-fit
   helper centers/scales a figure into a target box (`ALG.render`, `fit3`).
 - **Primitives are plain objects:** `{ a:[x,y], b:[x,y], dash?:bool }` (plus
   `dot?:[x,y]` where points are needed). Draw them as `<line>` / `<circle>`.
@@ -101,7 +106,7 @@ identical formula and seed, so the static figure and the live sketch match.
 - **Phase end-state snapshots.** Scenes that continue their predecessor's state
   (`slp` copies `abl`, `dep` copies `slp`, `conf` copies `dep`) auto-save a deep
   clone of that state the moment the scene completes (`snapSave`: last graft detach
-  for abl, settle for slp, grid fill for deployment), and the top bar's **save
+  for abl, settle for slp, grid fill for deployment), and the config overlay's **save
   state** button saves the current scene's state on demand. Snapshots live in
   `snapshots` (localStorage via `persist`, exported / imported with save / load
   json). `navigate()` runs `snapUse(target)` before anything else: when the target's
@@ -111,64 +116,89 @@ identical formula and seed, so the static figure and the live sketch match.
   unprocessed state.
 - **Expose for reuse.** `window.AlignmentTree = { MOVEMENTS, ORDER, regen,
   saveSVG, … }` so other sketches can drive it.
-- Same primitive shape `{a,b,dash,dot}` and same 1000×800 space as the generator.
-- **Presentation.** The p5 canvas is a square window; the whole control column is
-  pinned to exactly the canvas width (`layout()`), so no control row is ever wider
-  than the drawing. Controls split by scope: the **top bar (`#ui`) is global** and
-  always present (prev/next, movement, regen, seed, save); the **bottom panel
-  (`#panel`) is contextual / local** and is laid out as a single column of **boxed
-  `.grp` groups** — one boxed row per effect (motion, tint, ink, length,
-  drift/speed/amount) for the settled movements, one boxed row per transition **phase**
-  while a transition is active, and the **camera group (`#camgrp`)** (on/off, movement
-  type, speed, lens) which is **always the last (bottom) group** whenever it applies.
-  The i family keeps its default flat view; transitions use their own dedicated
-  cameras. During a transition the effect rows are disabled.
-  A dedicated **line width** group (`#lwgrp`, sitting just above the camera group) is
-  **always visible on every page** — settled movements, the live tree, and the
-  transitions alike. Its slider sets the **global base stroke width** (`globalLW`,
-  linear 0.25 → 4) that `drawList` uses as the default whenever a segment carries no
-  per-segment width, so one control reaches everywhere (the effect rows can't, since
-  they are hidden on the tree/transition pages). The ink row's `amount` keeps its
-  original job: the per-segment linewidth **wave amplitude** for `rot` / `radial`
-  (those override the global base on their segments).
-  The alignment **branch-rotation** group (`#rotgrp`) shows on the base alignment
-  view (with its branch buttons), above the always-visible line-width group; on
-  `iii-abl` the same group shows **only its speed + ADSR sliders** (the slide voices
-  reuse that envelope; branch buttons hidden, label "abliteration · slide
-  envelope"), and the **misaligned abliteration** group (`#ablgrp`, gap-part count
-  slider + dotted-parts palette and width) shows in the same slot — `iii-abl` also
-  hides the
-  tint / ink / length effect rows (not needed there); the global **MIDI device**
-  picker lives in
-  the top bar (`#ui`) and feeds the branch rotation (note-on starts, note-off stops)
-  — on `iii-abl` the same note-ons drive the break / split / graft / slide sequence
-  instead — so one control set reaches the live art from anywhere.
-  The camera re-projects the whole view around the content centroid
-  (`camRender`): flat fields are lifted to a z=0 plane so the camera tilts/spins
-  them, movements with a 3D builder (ii/iii) orbit their true geometry. The view
-  state (`camM`: yaw/pitch/dolly/ox/oy) is **persistent and absolute**: manual and
-  the **jitter** type read it directly, and the automatic types multiply the
-  persistent zoom and carry the orientation via `camAnchor`, so switching between
-  any two types starts from the current view — zoom and pan included — and never
-  jumps. **Every zoom change eases** (zoom-out tracks the content at a fast-but-
-  smooth tau; zoom-in holds ~1.2 s then releases over ~3.5 s), so no mode zooms
-  in/out abruptly. The scene page keeps only a **per-scene preset selector** and an
-  **open cam config** button; everything else — on/off, type, speed, lens, the
-  jitter device/channel + per-axis ranges with **CC learn**, and preset
-  save/load/delete — lives in the semi-transparent `#camcfg` overlay, so the view
-  stays visible while configuring. **Jitter cam** listens on TWO MIDI devices: a
-  **trigger** device (+ channel) whose note-ons jump the view by a random offset per
-  axis within that axis's range — the zoom axis defining how much the zoom may change
-  per jump — and a separate **controller** device whose CCs (learned per axis) drive
-  the ranges. Jitter keeps the content **centered** (pan is a manual-only gesture and
-  is suppressed in jitter mode). Presets snapshot the whole
-  camera setup, persist in browser storage and the JSON export (`camPresets`,
-  `camScene`), and the assignment for a scene is recalled on navigation. Loading a
-  preset autofills the name field, so pressing save overwrites the loaded preset
-  unless the name was changed.
-- **Layout rules (coherent across every movement & track).** The panel is a single
-  padded column of **boxed `.grp` groups** — never glued to the canvas, never several
-  control groups crammed onto one row. **Each transition phase is its own boxed row**
+- Same primitive shape `{a,b,dash,dot}` and same square 1000×1000 space as the generator.
+- **Presentation & modes.** The canvas is always a square, centred in the viewport
+  and as large as the stage leaves; everything around it is **black**. Three modes
+  plus one overlay: **play** (default — the canvas alone; hovering the top edge in
+  portrait / the left edge in landscape reveals the navigation cluster — scene
+  dropdown, prev, next, and a play/pause icon for automatic play — and the opposite
+  corner reveals the mode cluster — edit / config / perform — plus the MIDI learn
+  button); **edit** reveals the live-controls dock (bottom in portrait, right in
+  landscape) and pads the stage so the square never sits under it, while both edge
+  clusters stay on screen (not hover-revealed) so the scene dropdown, prev / next
+  and the modes remain reachable; **perform** hides
+  all chrome (canvas fullscreen, navigation by MIDI note-ons only, ESC exits). The
+  **config overlay** opens from the mode cluster or the camera group's button: dev +
+  debug toggles (log and camera overlays), the MIDI section (trigger-input dropdown
+  for note on/off, controller-input dropdown for CC mappings, learn button), the
+  config section (save svg / save json / load json / save state / **save as default**
+  — downloads `default.json`, which loads as the startup default when placed next to
+  `index.html`), the camera section (cam, move type, framing, speed, lens, jitter
+  ranges + learn, presets — as before) and a close (x). The MIDI config (trigger /
+  controller devices, channel, jitter ranges, CCs) is **global**: it lives in this
+  overlay and the session config, and presets never carry it, so recalling a scene
+  preset can never re-bind the controllers. The chrome is a sober terminal:
+  **Tamzen** bitmap mono (`@font-face` from `p5/fonts/`, MIT, amcchord/fonts-for-e-ink)
+  at its native 16 px, phosphor accent on black, square corners; the scene dropdown
+  formats its entries in setup() as `[ movement - name ]` sections, indented
+  `< track >` entries and grey `---- a -> b ----` divider lines for transitions.
+  The chrome palette is a **global config key** (`pal`, applied in both load
+  paths): `body[data-pal]` swaps the pair — `white / black` by default, plus green /
+  black, black / green, black / orange, black / white, cyan / black, cyan / magenta
+  (cyan art on a magenta ground), magenta / black; every derived chrome step
+  (dim / line / line2 / accent / panel) is `color-mix`ed from the pair **on `body`**
+  — declared on `:root` it substitutes against the root pair and never re-resolves —
+  and `html` stays unpainted so body's background propagates to the viewport; custom
+  thin square scrollbars read the same vars. The same key swaps the **canvas art
+  pair** (`artBg` / `artInk`, `ART_PALETTES`): the live sketch and its SVG export
+  draw in the palette's ink/ground, so the palette restyles the graphics too; the
+  static print source stays black on white.
+- **Per-scene control state.** Every dock control tagged `.scctl` carries the scene
+  it belongs to: leaving a scene stores its values, entering restores them (by
+  dispatching the events, so the existing handlers apply them and persist). `.cconly`
+  controls are CC-learnable but their state lives elsewhere (the camera preset
+  assignment is per scene already); the line-width slider and the session row (regen
+  / seed / apply / speed) are global. **Every screen has the camera state selector.**
+- **CC learn.** Every control on the current scene is learnable, plus the navigation
+  cluster (prev / next / auto-play / scene dropdown): a chip next to it arms it and
+  the next CC from the controller binds to it (ranges scale 0–127 across their span,
+  selects pick an option). A bound CC **applies** when the controller sends it and
+  always takes priority over learn sessions: momentary buttons (prev / next /
+  auto-play) trigger on ANY value (a 0-or-127 toggle controller presses them either
+  way), toggles switch on above 64 and off below, ranges interpolate. Bindings are
+  **local to the scene** of the control they belong to (the same CC can mean
+  different controls in different scenes); the navigation cluster and the line width
+  keep one global binding, and the device config stays global. Arming a chip keeps
+  learn mode on; the learn button itself is learnable — its CC toggles learn mode
+  from the controller.
+  Clearing: click (or right-click) a bound chip to clear that control, right-click
+  a learn button to clear its own binding, and the config MIDI section's **clear cc
+  maps** button clears every mapping at once. On a scene change every bound control's
+  current value is **sent back** to the controller, so a controller using this
+  information never jumps its own faders.
+- **MIDI input & roles.** All MIDI configuration is **global**: it lives in the config
+  overlay's MIDI section and the session config (trigger-input device for note on/off,
+  controller-input device for CC, channel, jitter ranges, CC map) and never travels with
+  a preset. Every live port carries exactly one `onmidimessage` running the role
+  dispatcher (`midiHandler`), which checks the current role ids at message time, so one
+  piece of hardware can be the rotation device, the jitter trigger and the controller at
+  once. Roles at message time: **perform** — any note-on advances the album (ESC exits);
+  **iii** — note-on starts a branch rotation (successive note-ons cycle 1 → 2 → 3),
+  note-off (or a velocity-0 note-on) releases exactly the voice that note started,
+  tracked per note number; **iii-abl** — the break / split / graft / slide sequence
+  (note-off releases the sliding part the note started); **iii-slp** — the sleeper changes
+  colour and direction; **iii-iv / iv** — a grid copy is highlighted; **iv-conf** — the
+  confabulated tree colonises the frontier; **v / vi** — the scene's trigger per mode
+  (cascade / tag capture / knot re-place; re-spread / blink / ignite / negate / burst);
+  the **jitter trigger** device jumps the view per note-on. Controller CCs apply with top
+  priority per the CC-learn rules above, and every bound control's current value is sent
+  back to the controller on a scene change. The page is fully usable without MIDI; a
+  saved device that is missing is listed with an " (unavailable)" suffix and re-selected
+  the moment it reappears.
+- **Layout rules (coherent across every movement & track).** The dock is a single
+  padded column of **boxed `.grp` groups** (portrait: a scrollable strip along the
+  bottom; landscape: a column along the right) — never glued to the canvas, never
+  several control groups crammed onto one row. **Each transition phase is its own boxed row**
   (a column of `.grp.ph`), with an active indicator; inactive phases are greyed but
   stay clickable. The **camera group (`#camgrp`) is always the last (bottom) group**
   whenever it applies, and the **line width group (`#lwgrp`) is always visible on
@@ -233,35 +263,22 @@ contracted extent iv→v→vi.
   (`buildAlign`): three primaries from the origin with the same topology and
   lengths as iii, but every branch points wherever it grew (free, jittered
   directions) — organic, unaligned.
-- **ii-int · exhibiting intelligence** — a LIVE 3D tree: on a timer a random branch
-  retreats by **multiplier × `retreat`** (a chunkier, configurable change) — pruning
-  **leaf-first**, removing a segment only
-     once it has no living children, so branches are never cut mid-way and never
-   orphaned; retreat is restricted to the **outer canopy** (depth ≥ 3) so the trunk /
-   mid skeleton is never eroded and the tree keeps its volume instead of collapsing
-   to a dot. The alive count is **recomputed from the array** each event (the
-     incremental counter can drift). It **re-adds the same amount it removed**
-    (multiplier × retreat, never below the target density), with entry growth calls
-    forced to **fork** as often as forks were removed, so the total and the branching
-    character are restored; the regrowth may land as one big forky branch or several
-    small ones. The tree stays balanced
-   and never depletes or degenerates into chains. It is constantly
-   changing. It SEEDS from the exact `ii` (training) 3D tangle (`treeFreeII`, the
-   shared skeleton's free embedding; parent links from the growth joints) so it
-   starts as the same model, and arriving from `ii`
-   copies ii's current camera view (`treeCam`) and renders through the same
-   `camRender` path, so the hand-off is seamless. Regrown branches continue the
-   shared skeleton's **child formula** (jittered direction ±0.6,
-   `max(10, len*(0.78±0.12))`, roll-based child count) from the parent's stored
-   `dir`/`len`, so new growth reads as the same bush / genus — only the randomness
-   differs. Rendered in true 3D (never flat). Its
-  generic effect rows are hidden and replaced by a `#treegrp` control group
-  (speed, **retreat** = prune depth per event, complexity, collapse =
-  shrink/explode/fold, grow = burst/push/sprout); the camera group stays available.
-  The growth cap is on the **live** count (not the total incl. dead) and **scales
-  with the target** (`cap = target*1.15+50`), so neither piled-up dead segments nor a
-  large seed can block regrowth and drain the tree; a top-bar `dbg`
-  checkbox logs `alive / forks / total / target` once a second for debugging.
+- **ii-int · exhibiting intelligence** — a LIVE 3D tree driven **entirely by MIDI
+  note-ons** (no timer auto-fire): a note-on starts `treeCtl.par` **chew voices**
+  (`treeStartChew`) at leaf branches above the retreat depth floor; each chew
+  deletes segments inward at `speed/10` per second and, when it deletes a segment
+  that is a fork, kills every downstream branch at once into `tree.budget` (the
+  fork is gone, so forks stay countable). While the note is held, an **accent
+  regrow voice** (`tree.regrow`) spends that budget at another joint in the accent
+  colour/width (`treeCtl.accColor` / `accLW`, tagged `seg.acc`); note-off
+  (`treeEndNote`) stops the chews, fades the accent to the ink over 1.5 s and
+  spends the leftover budget in ink, then `treeTopUpForks` restores the fork count
+  to its make-time reference (`tree.forksRef`) with the paired prune so alive stays
+  at target. `liveTreeFrame` advances chews / regrow / fades / the poly collapse on
+  the frame clock and skips the dead-segment remap while voices hold segment
+  indices. `ii-poly`'s divergent sprout (`treePolySprout`) is note-driven too, on
+  its own cooldown. Slider maxima were raised "until it's too much" (speed 400,
+  retreat 10, multiplier 16, parallel 16, complexity 10).
 - **ii-poly · polysemanticity** — reuses the ii-int live tree and retreat, then on a
   cooldown sprouts up to `polyN` (2-4) **divergent, differently-coloured branches on
   the same branch simultaneously** (each a different seed/direction), holds them for a
@@ -309,8 +326,8 @@ contracted extent iv→v→vi.
   held**; while a branch holds an angle the framing stays where it is (creeping
   only to the fit of the held content, never past it), so a stopped branch keeps
   its place in the end and the camera never pumps while an arm sweeps.
-  **MIDI** drives the same rotation: a global device picker sits in the top bar
-  (`#ui`); note-on starts a rotation — each successive note-on moves to the next
+  **MIDI** drives the same rotation: a device picker sits in the config overlay's MIDI
+  section; note-on starts a rotation — each successive note-on moves to the next
   branch (1 → 2 → 3 → 1 …) — and note-off (or a note-on with velocity 0) stops
   it, leaving the branch held where it reached. Note-offs are tracked **per note
   number** (`midiActive`): a note-off releases the branch that exact note
@@ -432,7 +449,7 @@ contracted extent iv→v→vi.
   **true 3D** through the perspective camera, like ii training. The ringed anomaly
   centres (seeds) are computed per seed, so they move on regen. During the
   transition the effect rows are hidden and replaced by these phase groups; the
-  global speed slider lives in the top bar. All transition params persist in
+  global speed slider lives in the dock's session row. All transition params persist in
   localStorage and export/import via save json / load json. On `next` from the
   completed grow, the grow's exact camera pose is copied into `ii` (`treeCam`), so
   the hand-off view is identical (a direct cut, same geometry, no journey morph);
@@ -462,8 +479,64 @@ contracted extent iv→v→vi.
   live-tree fold (`buildMorphFromLive`, an approximate landing) is gone. Because the
   ii→iii arrival list (`staticPrims`) is iii's settled list (same geometry, same
   `CAM_III` pose), journeying ii→iii → iii is a no-op lerp: `next` never jumps.
-- **iv · v · vi** — iv-conf is ported (above); v and vi remain registered slots in
-  p5 (`ORDER`), not yet ported.
+- **iv-col · model collapse** — the confabulated grid folds: `collapseAxis('z'|'y')`
+  pushes the top layer of that axis one level down per press (cells at the axis max
+  decrement by one; `collapseAxis('x')` folds all cells onto the bottom layer in a
+  single press), so nodes stack instead of disappearing and the triggers
+  (`vectHop(false, true)`) keep replacing random nodes in the pile. `#colgrp` (below
+  the canvas) holds the three buttons plus the remaining-dimensions readout; buttons
+  disable at spread 0. The camera target is the centre of mass of the folded cells
+  (+ the current tree radius) and the centering bbox is the colony (`bbF`), so the
+  focus converges on the pile as it condenses.
+- **iv-col → v · thinning → reorganise** — the transition between model collapse
+  and termination: a stateful engine scene (`cv`), entered as a **direct copy** —
+  `navigate` has an early branch for it (a journey morph between two engine lists
+  only lerps stretched random endpoints). Phase 0 breaks a few bridges out of each
+  collapsed tree as whole pieces. The thinning is **trigger-driven**: each
+  note-on (`onMidi`) calls `cvBreakOne`, which cuts one bridge out of a piece's
+  CURRENT body (`cvComponents` splits what is left; the detached part plus the cut
+  segment float away and fade, `CV_FADE`), so the body shrinks with every break
+  and `gone` is the share of **all** geometry — a pre-detached-fragment model left
+  the whole body visible at "99 % gone". A body of one segment detaches whole, so
+  the share reaches 100 %; `cvTargets`/the reorg lerp tolerate empty bodies. The
+  trickle (one break every 2.5 s) runs only while the configured trigger device is
+  NOT connected (`!midiPort`). Phase 0 has **no time failsafe** — it waits for the
+  triggers until `gone` (CC slider, default 80 %) is reached; the only safety is a
+  pile with nothing left to break. Phase 1 reorganises the remaining pieces
+  into a cube whose edge is ~1.2× an average piece's extent at `cube` 1 (`cvTargets`:
+  the pieces FORM the cube — eight biggest at the corners, rest on edge midpoints),
+  each piece turning to the best of the 24 axis-aligned rotations (`CV_OCTET`) so
+  it stays orthogonal and the mass reads as a cube; then draws every leaf to the
+  centre in `CV_ACCENT`, plus the cube suggested by random partial accent runs
+  along its twelve edges (`cvEdgeRuns`, share = `edges` CC slider, default 35 %),
+  as the handoff to v. Entering from `iv-conf`/`iv-col` copies the colonised trees
+  as the pieces; direct entry builds a synthetic pile. The transition always
+  operates on the **live collapsed pile** (`cvPileFromVect`: colonised trees at
+  their current cell positions — collapsing before entering is respected); the
+  saved snapshot `iv-col-v` is written when `iv-col` is **left** and is only a
+  fallback for a direct entry with no live scene behind it — restoring it over a
+  live pile would blow the collapsed grid open again to an older layout. `regen`
+  sets `cvFresh` and builds a new pile. `ambientOn` excludes this and the v/vi
+  scenes: ambient spin shreds engine figures. Controls: `#cvth` / `#cvdr` /
+  `#cvcu` / `#cvedge` (`.scctl`, CC-learnable); effect rows hidden, camera on the
+  pile.
+- **v · termination** — provisional scene, one engine (`terSegs`) over the settled
+  aligned tree as residual structure: avalanches (the base; scale-free cascades growing
+  over the tree's parent links, children dropped at random so cascade sizes vary with
+  no characteristic size), synaptic tagging (faint marks decay unless a note-on captures
+  them; captured marks persist as solid crosses), and the criticality engram (ordered
+  lattice half / jittered chaotic half with a dense knot at the boundary). `#vgrp`
+  carries the cascade rate (`v.rate`); note-ons fire cascades / capture tags / re-place
+  the knot per mode.
+- **vi · epoch** — provisional scenes, one `epSegs` engine per track: model soup (the
+  base; overlapping copies blend over ~20 s, `#vig` copies slider = `vi.copies`, a
+  note-on re-spreads), orphaned checkpoint (static archive grid of frozen miniatures;
+  note-on blinks one), global ignition (local per-segment flicker until a note-on
+  switches to one global phase for good), maximum entropy (uniform hatch), apophasis
+  (stroke-by-stroke negation in random order leaving the hypothesis motif), omega point
+  (streams spiralling into a pole knot; note-on bursts). The generic effect rows are
+  hidden in both movements and the camera applies (`build3` world segs; the flat hatch
+  fields lift onto the z=0 plane like the other settled views).
 
 **Track placeholders.** Every album track has an indented placeholder entry under
 its movement in the p5 registry (like `i-expect` / `i-wrong` under `i`), so the
@@ -474,16 +547,16 @@ IV: vectorial confabulation · model collapse — V: synaptic tagging · neurona
 avalanche · criticality engram — VI: model soup · orphaned checkpoint · global
 ignition · maximum entropy · apophasis · omega point · expect experiment
 (reprise). The II track reuses its movement's geometry as a placeholder visual;
-III's `iii-abl` and `iii-slp` are full interactive scenes (above); IV's `iv-conf` is
-a full interactive scene (above) while `iv-col` stays a stub; V–VI tracks are stubs
-("slot registered, not yet ported") until ported.
+III's `iii-abl` and `iii-slp` are full interactive scenes (above); IV's `iv-conf` and
+`iv-col` are full interactive scenes (above); the V and VI tracks are provisional
+scenes (above) pending a final visual-language pass.
 
 ---
 
 ## 6. how to add things
 
 **Add / change a movement:**
-1. Write the builder as a pure function in `generate.mjs` (seeded, 1000×800,
+1. Write the builder as a pure function in `generate.mjs` (seeded, 1000×1000,
    primitives). Add a `STATES` entry + note/bridge caption.
 2. Port the same builder into `p5/sketch.js` `MOVEMENTS` (same formula, same
    seed) and add its key to `ORDER`.
@@ -617,6 +690,35 @@ touching navigation, the camera, or transitions.
   iv → iv-conf cut (the deployment scene centers on its grid). The converse rule
   already holds for the deployment grid: its ~9000-unit span needs `dist: 30000`,
   or copies land behind the camera plane and project as inverted streaks.
+- **One divisor, clamped, shared by fit / projection / centering.** A close-range
+  rest distance puts part of the content behind the camera plane; an unclamped
+  perspective divisor then projects it inverted (streaks, blank canvas, a runaway
+  centre spring chasing an exploding desired centre). Clamp the divisor (`DMIN`),
+  fade segments near the plane instead of streaking them, and use the SAME rule in
+  `bboxOf`, `pt()` and the close centering so the two cancel at any pose. The centre
+  spring also needs a velocity feed-forward: a critically damped spring lags a ramping
+  desired centre by ~2·v/om, which pushed orbiting far content off-screen with the cam
+  on. The feed-forward is **low-passed** (τ 0.25, clamped ±1200): differentiating cDes
+  raw spikes on any *step* (a tiny parameter change, a nudged focus) and yanks the
+  spring across the canvas — the "tension spring" jump. The springs are soft (wide
+  om 4.5, close 8) and every ease is slow (fit zoom-out τ 0.35, rest distance τ 0.7,
+  base pose and rotation centre τ 0.6), so the smallest change settles directly into
+  its position instead of jumping. The rotation centre is the eased CONTENT centroid over ALL segments (continuous
+  across cuts — the ghost lattice dominates the confabulation centroid), not the world
+  origin; and in the confabulation / collapse scenes the centering bbox EASES from the
+  grid onto the colony with the colonised fraction, so the cut frame equals the
+  deployment scene's last frame.
+- **The batched stroke path writes raw canvas state.** `drawList` batches
+  consecutive segments into one `drawingContext` path and sets `strokeStyle` per
+  style group itself; its fallback was a hardcoded `#000`, so every dark palette
+  drew black ink on a black ground (invisible) while mono looked fine. The
+  fallback is the palette ink (`artInk`); any new raw `drawingContext` colour
+  write must read the palette too.
+- **A `trackFrom` track renders the static `build` list, not `build3`.**
+  `currentWorldSegs` skips `build3` for entries with `trackFrom` (the track tween
+  morphs the 2D build lists), so a track whose live content lives in `build3`
+  (engine scenes like `terSegs` / `epSegs`) silently renders its static first frame.
+  Engine scenes self-init per movement and key on the seed; leave `trackFrom` unset.
 - **`navigate()` must not reset camera state.** Resetting `camPh`, `camAnchor`,
   `camFitEnv` or copying per-scene pose deltas all snapped the viewport at the cut.
   The continuous design: the orbit phase, type anchor, manual view (`camM`) and fit
@@ -634,8 +736,9 @@ touching navigation, the camera, or transitions.
 
 ## 8. open questions / next steps
 
-- Port v · vi into the registry (and decide their visual language); iv's deployment
-  and confabulation scenes are ported, model collapse is next.
+- ~~Port v · vi into the registry.~~ **Done provisionally:** v and vi are live scenes
+  (above); their visual language still wants a final pass (the engram knot, the omega
+  spirals and the checkpoint archive are first-cut readings).
 - ~~Decide whether iii should reuse the ii→iii transition's aligned embedding so
   `transition(t=1) → iii` is literally the same image plus dashes.~~ **Done:** the
   shared skeleton (`buildAlign`) makes iii and the ii→iii fold one topology; the

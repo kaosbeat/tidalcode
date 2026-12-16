@@ -7,31 +7,40 @@
 <script src="https://cdn.jsdelivr.net/npm/p5@1.9.4/lib/p5.min.js"></script>
 </head>
 <body>
-<div id="frame">
-  <div id="ui">
-    <button id="prev">prev</button>
-    <select id="movement"></select>
-    <button id="next">next</button>
+<!-- the square canvas, centred; everything around it is black -->
+<div id="stage"><div id="canvas-host"></div></div>
+
+<!-- play mode: hovering the top (portrait) / left (landscape) edge reveals navigation -->
+<div id="edge-nav" class="edge"><div class="cluster">
+  <select id="movement"></select>
+  <button id="prev">prev</button>
+  <button id="next">next</button>
+  <button id="autoplay" class="iconbtn" title="auto-play">▶</button>
+</div></div>
+
+<!-- play mode: the opposite corner reveals the modes + the midi learn button -->
+<div id="edge-mode" class="edge"><div class="cluster">
+  <button id="m-edit">edit</button>
+  <button id="m-cfg">config</button>
+  <button id="m-perf">perform</button>
+  <button id="btnlearn" class="iconbtn" title="midi learn: arm a control, then send a CC">cc</button>
+</div></div>
+
+<!-- edit mode: the live controls (bottom in portrait, right in landscape).
+     controls tagged .scctl carry per-scene state; .cconly are CC-learnable only -->
+<div id="dock">
+  <div class="grp" id="sessgrp">
+    <span class="glabel">session</span>
     <button id="regen">regen</button>
     <label>seed <input id="seed" type="number" step="1"></label>
     <button id="apply">apply</button>
-    <button id="save">save svg</button>
-    <button id="savejson">save json</button>
-    <button id="loadjson">load json</button>
-    <button id="snapbtn" title="save the current scene's state as its phase end-state (localStorage + save json)">save state</button>
-    <input id="jsonfile" type="file" accept="application/json" style="display:none">
     <label>speed <input id="aspeed" type="range" min="0" max="200" value="30"></label>
     <span id="seedout"></span>
-    <label>midi
-      <select id="midi"><option value="">none</option></select>
-    </label>
   </div>
-  <div id="canvas-host"></div>
-  <div id="panel">
-    <div id="fxrows">
+  <div id="fxrows">
     <div class="grp">
       <label>motion
-        <select id="amode">
+        <select id="amode" class="scctl">
           <option value="off">off</option>
           <option value="rot">rotation · unison (in place)</option>
           <option value="spin">rotation · individual</option>
@@ -43,26 +52,26 @@
     </div>
     <div class="grp" id="fx-tint">
       <label>tint
-        <select id="tint">
+        <select id="tint" class="scctl">
           <option value="off">off</option>
           <option value="hue">colour · by rotation</option>
           <option value="radial">colour · by radius</option>
         </select>
       </label>
-      <label>hue <input id="huea" type="range" min="0" max="360" value="210"></label>
-      <label>→ <input id="hueb" type="range" min="0" max="360" value="20"></label>
+      <label>hue <input id="huea" class="scctl" type="range" min="0" max="360" value="210"></label>
+      <label>→ <input id="hueb" class="scctl" type="range" min="0" max="360" value="20"></label>
       <span id="huebar" title="rotation → colour gradient"></span>
     </div>
     <div class="grp" id="fx-ink">
       <label>ink
-        <select id="ink">
+        <select id="ink" class="scctl">
           <option value="off">off</option>
           <option value="rot">linewidth · by rotation</option>
           <option value="radial">linewidth · by radius</option>
         </select>
       </label>
       <label>shape
-        <select id="iwave">
+        <select id="iwave" class="scctl">
           <option value="sine">sine</option>
           <option value="saw">saw</option>
           <option value="triangle">triangle</option>
@@ -70,18 +79,18 @@
           <option value="random">random</option>
         </select>
       </label>
-      <label>amount <input id="iamt" type="range" min="0" max="100" value="30"></label>
+      <label>amount <input id="iamt" class="scctl" type="range" min="0" max="100" value="30"></label>
     </div>
     <div class="grp" id="fx-len">
       <label>length
-        <select id="len">
+        <select id="len" class="scctl">
           <option value="off">off</option>
           <option value="rot">length · by rotation</option>
           <option value="radial">length · by radius</option>
         </select>
       </label>
       <label>shape
-        <select id="lwave">
+        <select id="lwave" class="scctl">
           <option value="sine">sine</option>
           <option value="saw">saw</option>
           <option value="triangle">triangle</option>
@@ -90,266 +99,342 @@
         </select>
       </label>
       <label>freq
-        <select id="lshape">
+        <select id="lshape" class="scctl">
           <option value="1">1×</option>
           <option value="2">2×</option>
           <option value="3">3×</option>
           <option value="4">4×</option>
         </select>
       </label>
-      <label>amount <input id="lamt" type="range" min="0" max="100" value="30"></label>
+      <label>amount <input id="lamt" class="scctl" type="range" min="0" max="100" value="30"></label>
     </div>
     <div class="grp">
-      <label>drift <input id="drift" type="checkbox"></label>
-      <label>amount <input id="aamount" type="range" min="0" max="100" value="30"></label>
-    </div>
-    </div>
-    <div id="transplay" style="display:none">
-      <div class="grp">
-        <span class="glabel">play</span>
-        <label>t <input id="t" type="range" min="0" max="100" value="0"></label>
-        <button id="play">play</button>
-      </div>
-    </div>
-    <div id="trans" style="display:none">
-      <div class="grp ph" data-ph="1">
-        <span class="glabel">phase 1 · attract</span><span class="phdot"></span>
-        <label>gravity <input id="grav" type="range" min="20" max="300" value="120"></label>
-        <label>orbit <input id="orb" type="range" min="0" max="300" value="40"></label>
-        <label>chaos <input id="chao" type="range" min="0" max="200" value="100"></label>
-        <label>launch <input id="lnch" type="range" min="0" max="200" value="40"></label>
-      </div>
-      <div class="grp ph" data-ph="2">
-        <span class="glabel">phase 2 · settle</span><span class="phdot"></span>
-        <label>threshold <input id="setl" type="range" min="0" max="120" value="24"></label>
-        <label>duration <input id="sdur" type="range" min="1" max="60" value="15"></label>
-        <label>hold <input id="pause" type="range" min="0" max="40" value="8"></label>
-        <button id="tcam2" class="camtoggle">cam</button>
-      </div>
-      <div class="grp ph" data-ph="3">
-        <span class="glabel">phase 3 · grow</span><span class="phdot"></span>
-        <label>duration <input id="gdur" type="range" min="1" max="120" value="20"></label>
-        <button id="tcam3" class="camtoggle">cam</button>
-      </div>
-    </div>
-    <div id="trans3" style="display:none">
-      <div class="grp ph" data-ph="0">
-        <span class="glabel">phase 0 · hold</span><span class="phdot"></span>
-        <button id="tfade" class="camtoggle on">fade colors</button>
-      </div>
-      <div class="grp ph" data-ph="1">
-        <span class="glabel">phase 1 · fold</span><span class="phdot"></span>
-        <label>fold order
-          <select id="tfold">
-            <option value="root-next">root → next</option>
-            <option value="root-random">root → random</option>
-            <option value="leaves-next">leaves → next</option>
-            <option value="leaves-random">leaves → random</option>
-          </select>
-        </label>
-        <span class="glabel">branches fold into the orthogonal grid</span>
-      </div>
-      <div class="grp ph" data-ph="2">
-        <span class="glabel">phase 2 · hinge</span><span class="phdot"></span>
-        <span class="glabel">the skewed branch hinges into alignment, completing the iii tree</span>
-      </div>
-    </div>
-    <div id="treegrp" style="display:none">
-      <div class="grp">
-        <span class="glabel">tree · retreat / regrow</span>
-        <label>speed <input id="tspeed" type="range" min="5" max="200" value="40"></label>
-        <label>retreat <input id="tsize" type="range" min="1" max="6" value="3"></label>
-        <label>multiplier <input id="tmult" type="range" min="1" max="8" value="1"></label>
-        <label>complexity <input id="tcomplex" type="range" min="1" max="6" value="3"></label>
-        <label>collapse
-          <select id="tcollapse">
-            <option value="shrink">shrink</option>
-            <option value="explode">explode</option>
-            <option value="fold">fold</option>
-          </select>
-        </label>
-        <label>grow
-          <select id="tgrow">
-            <option value="burst">burst</option>
-            <option value="push">push</option>
-            <option value="sprout">sprout</option>
-          </select>
-        </label>
-        <label>palette
-          <select id="tpalette">
-            <option value="black">all black</option>
-            <option value="spectrum" selected>spectrum</option>
-            <option value="ice">ice</option>
-            <option value="ember">ember</option>
-          </select>
-        </label>
-        <label>dash
-          <select id="tdash">
-            <option value="solid">solid</option>
-            <option value="dot">dot</option>
-            <option value="dash">dash</option>
-            <option value="dotdot">dot·dot</option>
-            <option value="long">long</option>
-          </select>
-        </label>
-        <label>branches <input id="tpn" type="range" min="2" max="4" value="4"></label>
-      </div>
-    </div>
-    <div id="rotgrp" style="display:none">
-      <div class="grp">
-        <span class="glabel">alignment · branch rotation</span>
-        <button id="rot1" class="camtoggle">branch 1</button>
-        <button id="rot2" class="camtoggle">branch 2</button>
-        <button id="rot3" class="camtoggle">branch 3</button>
-        <label>speed <input id="rotspeed" type="range" min="5" max="200" value="30"></label>
-        <label>attack <input id="rotatk" type="range" min="0" max="4" step="0.05" value="0.5"></label>
-        <label>decay <input id="rotdec" type="range" min="0" max="4" step="0.05" value="0.5"></label>
-        <label>sustain <input id="rotsus" type="range" min="0" max="1" step="0.05" value="0.6"></label>
-        <label>release <input id="rotrel" type="range" min="0" max="4" step="0.05" value="0.8"></label>
-      </div>
-    </div>
-    <div id="ablgrp" style="display:none">
-      <div class="grp">
-        <span class="glabel">abliteration · parts</span>
-        <label>parts <input id="ablparts" type="range" min="2" max="16" step="1" value="8"></label>
-        <label>palette
-          <select id="ablpalette">
-            <option value="black" selected>black</option>
-            <option value="spectrum">spectrum</option>
-            <option value="ice">ice</option>
-            <option value="ember">ember</option>
-          </select>
-        </label>
-        <label>dotted width <input id="abllw" type="range" min="0.25" max="4" step="0.05" value="1"></label>
-      </div>
-    </div>
-    <div id="vectgrp" style="display:none">
-      <div class="grp">
-        <span class="glabel">vectorial confabulation</span>
-        <label>size <input id="vsize" type="range" min="0.5" max="2" step="0.05" value="1"></label>
-        <label>forks <input id="vforks" type="range" min="1" max="6" step="1" value="3"></label>
-        <label>build <input id="vbuild" type="range" min="0.5" max="8" step="0.1" value="1" title="seconds a confabulated tree takes to draw in after a hop (0.5 fast · 8 slow)"></label>
-        <label>grid <input id="vgrid" type="range" min="2" max="12" step="1" value="8"></label>
-        <label>root
-          <select id="vorient">
-            <option value="up" selected>up</option>
-            <option value="down">down</option>
-            <option value="left">left</option>
-            <option value="right">right</option>
-            <option value="front">front</option>
-            <option value="back">back</option>
-          </select>
-        </label>
-        <label>palette
-          <select id="vpalette">
-            <option value="black">all black</option>
-            <option value="spectrum" selected>spectrum</option>
-            <option value="ice">ice</option>
-            <option value="ember">ember</option>
-          </select>
-        </label>
-      </div>
-    </div>
-    <div id="colgrp" style="display:none">
-      <div class="grp">
-        <span class="glabel">model collapse</span>
-        <button id="colz" class="camtoggle">collapse Z</button>
-        <button id="coly" class="camtoggle">collapse Y</button>
-        <button id="colx" class="camtoggle">collapse X</button>
-        <span id="colstat" class="glabel"></span>
-      </div>
-    </div>
-    <div id="lwgrp">
-      <div class="grp">
-        <span class="glabel">line width</span>
-        <label>width <input id="lw" type="range" min="0.25" max="4" step="0.05" value="1"></label>
-        <span id="lwval" title="current global stroke width">1.00</span>
-      </div>
-    </div>
-    <div id="camgrp">
-      <div class="grp">
-        <span class="glabel">camera</span>
-        <label>preset
-          <select id="campreset"><option value="">— none —</option></select>
-        </label>
-        <button id="camopen">open cam config</button>
-      </div>
+      <label>drift <input id="drift" class="scctl" type="checkbox"></label>
+      <label>amount <input id="aamount" class="scctl" type="range" min="0" max="100" value="30"></label>
     </div>
   </div>
-  <div id="camcfg" style="display:none">
-    <div class="ccfg">
-      <div class="grp">
-        <span class="glabel">camera config</span>
-        <button id="ccfgclose">close</button>
-        <button id="ccamon" class="camtoggle">cam</button>
-        <label>move
-          <select id="ccamtype">
-            <option value="orbit">orbit · circle the focus</option>
-            <option value="sway">sway · oscillate</option>
-            <option value="tumble">tumble · orbit + tilt</option>
-            <option value="dolly">dolly · push / pull</option>
-            <option value="manual">manual · drag orbit · wheel zoom · mid-drag pan</option>
-            <option value="jitter">jitter · midi-triggered view jumps</option>
-          </select>
-        </label>
-        <label>framing
-          <select id="ccamframe">
-            <option value="wide" selected>wide · fit everything</option>
-            <option value="close">close · follow the target</option>
-          </select>
-        </label>
-        <label>speed <input id="ccamspeed" type="range" min="0" max="200" value="30"></label>
-        <label>lens <input id="ccamlens" type="range" min="300" max="2000" value="900"></label>
-      </div>
-      <div class="grp">
-        <span class="glabel">jitter cam · midi view jumps</span>
-        <label>trigger device
-          <select id="jdev"><option value="">none</option></select>
-        </label>
-        <label>channel
-          <select id="jchan">
-            <option value="-1">all</option>
-            <option value="0">1</option>
-            <option value="1">2</option>
-            <option value="2">3</option>
-            <option value="3">4</option>
-            <option value="4">5</option>
-            <option value="5">6</option>
-            <option value="6">7</option>
-            <option value="7">8</option>
-            <option value="8">9</option>
-            <option value="9">10</option>
-            <option value="10">11</option>
-            <option value="11">12</option>
-            <option value="12">13</option>
-            <option value="13">14</option>
-            <option value="14">15</option>
-            <option value="15">16</option>
-          </select>
-        </label>
-        <label>controller device
-          <select id="jccdev"><option value="">none</option></select>
-        </label>
-        <label>yaw <input id="jyaw" type="range" min="0" max="1.5" step="0.01" value="0.6"></label>
-        <button id="jl-yaw" class="camtoggle">learn</button>
-        <label>pitch <input id="jpitch" type="range" min="0" max="1.5" step="0.01" value="0.4"></label>
-        <button id="jl-pitch" class="camtoggle">learn</button>
-        <label>zoom <input id="jzoom" type="range" min="0" max="0.9" step="0.01" value="0.5"></label>
-        <button id="jl-zoom" class="camtoggle">learn</button>
-      </div>
-      <div class="grp">
-        <span class="glabel">presets</span>
-        <label>name <input id="pname" type="text"></label>
-        <button id="psave">save</button>
-        <label>load
-          <select id="plist"></select>
-        </label>
-        <button id="pload">load</button>
-        <button id="pdel">delete</button>
-      </div>
+  <div id="transplay" style="display:none">
+    <div class="grp">
+      <span class="glabel">play</span>
+      <label>t <input id="t" class="scctl" type="range" min="0" max="100" value="0"></label>
+      <button id="play">play</button>
+    </div>
+  </div>
+  <div id="trans" style="display:none">
+    <div class="grp ph" data-ph="1">
+      <span class="glabel">phase 1 · attract</span><span class="phdot"></span>
+      <label>gravity <input id="grav" class="scctl" type="range" min="20" max="300" value="120"></label>
+      <label>orbit <input id="orb" class="scctl" type="range" min="0" max="300" value="40"></label>
+      <label>chaos <input id="chao" class="scctl" type="range" min="0" max="200" value="100"></label>
+      <label>launch <input id="lnch" class="scctl" type="range" min="0" max="200" value="40"></label>
+    </div>
+    <div class="grp ph" data-ph="2">
+      <span class="glabel">phase 2 · settle</span><span class="phdot"></span>
+      <label>threshold <input id="setl" class="scctl" type="range" min="0" max="120" value="24"></label>
+      <label>duration <input id="sdur" class="scctl" type="range" min="1" max="60" value="15"></label>
+      <label>hold <input id="pause" class="scctl" type="range" min="0" max="40" value="8"></label>
+      <button id="tcam2" class="camtoggle scctl">cam</button>
+    </div>
+    <div class="grp ph" data-ph="3">
+      <span class="glabel">phase 3 · grow</span><span class="phdot"></span>
+      <label>duration <input id="gdur" class="scctl" type="range" min="0.5" max="120" value="20"></label>
+      <button id="tcam3" class="camtoggle scctl">cam</button>
+    </div>
+  </div>
+  <div id="trans3" style="display:none">
+    <div class="grp ph" data-ph="0">
+      <span class="glabel">phase 0 · hold</span><span class="phdot"></span>
+      <button id="tfade" class="camtoggle on scctl">fade colors</button>
+    </div>
+    <div class="grp ph" data-ph="1">
+      <span class="glabel">phase 1 · fold</span><span class="phdot"></span>
+      <label>fold order
+        <select id="tfold" class="scctl">
+          <option value="root-next">root → next</option>
+          <option value="root-random">root → random</option>
+          <option value="leaves-next">leaves → next</option>
+          <option value="leaves-random">leaves → random</option>
+        </select>
+      </label>
+      <span class="glabel">branches fold into the orthogonal grid</span>
+    </div>
+    <div class="grp ph" data-ph="2">
+      <span class="glabel">phase 2 · hinge</span><span class="phdot"></span>
+      <span class="glabel">the skewed branch hinges into alignment, completing the iii tree</span>
+    </div>
+  </div>
+  <div id="treegrp" style="display:none">
+    <div class="grp">
+      <span class="glabel">tree · retreat / regrow</span>
+      <label>speed <input id="tspeed" class="scctl" type="range" min="5" max="400" value="40"></label>
+      <label>retreat <input id="tsize" class="scctl" type="range" min="1" max="10" value="5"></label>
+      <label>multiplier <input id="tmult" class="scctl" type="range" min="1" max="16" value="1"></label>
+      <label>parallel <input id="tpar" class="scctl" type="range" min="1" max="16" value="1"></label>
+      <label>complexity <input id="tcomplex" class="scctl" type="range" min="1" max="10" value="3"></label>
+      <label>accent
+        <select id="tacc" class="scctl">
+          <option value="#d9a441">amber</option>
+          <option value="#52d7e0">cyan</option>
+          <option value="#d456c9">magenta</option>
+          <option value="#56d489">green</option>
+          <option value="#ffffff">white</option>
+        </select>
+      </label>
+      <label>accent lw <input id="tacclw" class="scctl" type="range" min="1" max="6" step="0.5" value="2"></label>
+      <label>collapse
+        <select id="tcollapse" class="scctl">
+          <option value="shrink">shrink</option>
+          <option value="explode">explode</option>
+          <option value="fold">fold</option>
+        </select>
+      </label>
+      <label>grow
+        <select id="tgrow" class="scctl">
+          <option value="burst">burst</option>
+          <option value="push">push</option>
+          <option value="sprout">sprout</option>
+        </select>
+      </label>
+      <label>palette
+        <select id="tpalette" class="scctl">
+          <option value="black">all black</option>
+          <option value="spectrum" selected>spectrum</option>
+          <option value="ice">ice</option>
+          <option value="ember">ember</option>
+        </select>
+      </label>
+      <label>dash
+        <select id="tdash" class="scctl">
+          <option value="solid">solid</option>
+          <option value="dot">dot</option>
+          <option value="dash">dash</option>
+          <option value="dotdot">dot·dot</option>
+          <option value="long">long</option>
+        </select>
+      </label>
+      <label>branches <input id="tpn" class="scctl" type="range" min="2" max="4" value="4"></label>
+    </div>
+  </div>
+  <div id="rotgrp" style="display:none">
+    <div class="grp">
+      <span class="glabel">alignment · branch rotation</span>
+      <button id="rot1" class="camtoggle">branch 1</button>
+      <button id="rot2" class="camtoggle">branch 2</button>
+      <button id="rot3" class="camtoggle">branch 3</button>
+      <label>speed <input id="rotspeed" class="scctl" type="range" min="5" max="200" value="30"></label>
+      <label>attack <input id="rotatk" class="scctl" type="range" min="0" max="4" step="0.05" value="0.5"></label>
+      <label>decay <input id="rotdec" class="scctl" type="range" min="0" max="4" step="0.05" value="0.5"></label>
+      <label>sustain <input id="rotsus" class="scctl" type="range" min="0" max="1" step="0.05" value="0.6"></label>
+      <label>release <input id="rotrel" class="scctl" type="range" min="0" max="4" step="0.05" value="0.8"></label>
+    </div>
+  </div>
+  <div id="ablgrp" style="display:none">
+    <div class="grp">
+      <span class="glabel">abliteration · parts</span>
+      <label>parts <input id="ablparts" class="scctl" type="range" min="2" max="16" step="1" value="8"></label>
+      <label>palette
+        <select id="ablpalette" class="scctl">
+          <option value="black" selected>black</option>
+          <option value="spectrum">spectrum</option>
+          <option value="ice">ice</option>
+          <option value="ember">ember</option>
+        </select>
+      </label>
+      <label>dotted width <input id="abllw" class="scctl" type="range" min="0.25" max="4" step="0.05" value="1"></label>
+    </div>
+  </div>
+  <div id="vectgrp" style="display:none">
+    <div class="grp">
+      <span class="glabel">vectorial confabulation</span>
+      <label>size <input id="vsize" class="scctl" type="range" min="0.5" max="2" step="0.05" value="1"></label>
+      <label>forks <input id="vforks" class="scctl" type="range" min="1" max="6" step="1" value="3"></label>
+      <label>build <input id="vbuild" class="scctl" type="range" min="0.5" max="8" step="0.1" value="1" title="seconds a confabulated tree takes to draw in after a hop (0.5 fast · 8 slow)"></label>
+      <label>grid <input id="vgrid" class="scctl" type="range" min="2" max="12" step="1" value="8"></label>
+      <label>root
+        <select id="vorient" class="scctl">
+          <option value="up" selected>up</option>
+          <option value="down">down</option>
+          <option value="left">left</option>
+          <option value="right">right</option>
+          <option value="front">front</option>
+          <option value="back">back</option>
+        </select>
+      </label>
+      <label>palette
+        <select id="vpalette" class="scctl">
+          <option value="black">all black</option>
+          <option value="spectrum" selected>spectrum</option>
+          <option value="ice">ice</option>
+          <option value="ember">ember</option>
+        </select>
+      </label>
+    </div>
+  </div>
+  <div id="vgrp" style="display:none">
+    <div class="grp">
+      <span class="glabel">termination · cascade rate</span>
+      <label>rate <input id="vrate" class="scctl" type="range" min="0.2" max="3" step="0.1" value="1"></label>
+    </div>
+  </div>
+  <div id="vig" style="display:none">
+    <div class="grp">
+      <span class="glabel">epoch · soup copies</span>
+      <label>copies <input id="vicopies" class="scctl" type="range" min="2" max="5" step="1" value="3"></label>
+    </div>
+  </div>
+  <div id="colgrp" style="display:none">
+    <div class="grp">
+      <span class="glabel">model collapse</span>
+      <button id="colz" class="camtoggle">collapse Z</button>
+      <button id="coly" class="camtoggle">collapse Y</button>
+      <button id="colx" class="camtoggle">collapse X</button>
+      <span id="colstat" class="glabel"></span>
+    </div>
+  </div>
+  <div id="transcv" style="display:none">
+    <div class="grp ph">
+      <span class="glabel">phase 0 · thinning</span><span class="phdot"></span>
+      <span class="glabel">note-ons break parts</span>
+      <label>gone <input id="cvth" type="range" min="20" max="100" value="80" class="scctl"></label>
+      <label>drift <input id="cvdr" type="range" min="20" max="200" value="90" class="scctl"></label>
+      <span id="cvout" class="glabel"></span>
+    </div>
+    <div class="grp ph">
+      <span class="glabel">phase 1 · reorganise</span><span class="phdot"></span>
+      <label>cube × <input id="cvcu" type="range" min="10" max="40" value="10" class="scctl"></label>
+      <label>edges <input id="cvedge" type="range" min="0" max="100" value="35" class="scctl"></label>
+    </div>
+  </div>
+  <div id="lwgrp">
+    <div class="grp">
+      <span class="glabel">line width · global</span>
+      <label>width <input id="lw" type="range" min="0.25" max="4" step="0.05" value="1"></label>
+      <span id="lwval" title="current global stroke width">1.00</span>
+    </div>
+  </div>
+  <div id="camgrp">
+    <div class="grp">
+      <span class="glabel">camera state · this scene</span>
+      <label>preset
+        <select id="campreset" class="cconly"><option value="">— none —</option></select>
+      </label>
+      <button id="camopen">open config</button>
     </div>
   </div>
 </div>
+
+<!-- config overlay -->
+<div id="cfg" style="display:none">
+  <div class="ccfg">
+    <button id="cfgclose" class="iconbtn" title="close">x</button>
+    <div class="grp">
+      <span class="glabel">config</span>
+      <label>dev <input id="cfgdev" type="checkbox"></label>
+      <label>debug <input id="cfgdbg" type="checkbox"></label>
+      <label>palette
+        <select id="pal">
+          <option value="mono">white / black</option>
+          <option value="green">green / black</option>
+          <option value="blackgreen">black / green</option>
+          <option value="blackorange">black / orange</option>
+          <option value="blackwhite">black / white</option>
+          <option value="cyanblack">cyan / black</option>
+          <option value="cyanmagenta">cyan / magenta</option>
+          <option value="magentablack">magenta / black</option>
+        </select>
+      </label>
+    </div>
+    <div class="grp">
+      <span class="glabel">midi</span>
+      <label>trigger input
+        <select id="midi"><option value="">none</option></select>
+      </label>
+      <label>controller input
+        <select id="jccdev"><option value="">none</option></select>
+      </label>
+      <button id="btnlearn2" class="iconbtn" title="midi learn: arm a control, then send a CC — right-click to clear this button's own mapping">cc</button>
+      <button id="ccclear" title="clear every CC mapping (controls and the learn button)">clear cc maps</button>
+    </div>
+    <div class="grp">
+      <span class="glabel">save</span>
+      <button id="save">save svg</button>
+      <button id="savejson">save json</button>
+      <button id="loadjson">load json</button>
+      <button id="snapbtn" title="save the current scene's state as its phase end-state">save state</button>
+      <button id="savedef" title="download default.json — place it next to index.html to load it as default">save as default</button>
+      <input id="jsonfile" type="file" accept="application/json" style="display:none">
+    </div>
+    <div class="grp">
+      <span class="glabel">camera</span>
+      <button id="ccamon" class="camtoggle">cam</button>
+      <label>move
+        <select id="ccamtype">
+          <option value="orbit">orbit · circle the focus</option>
+          <option value="sway">sway · oscillate</option>
+          <option value="tumble">tumble · orbit + tilt</option>
+          <option value="dolly">dolly · push / pull</option>
+          <option value="manual">manual · drag orbit · wheel zoom · mid-drag pan</option>
+          <option value="jitter">jitter · midi-triggered view jumps</option>
+        </select>
+      </label>
+      <label>framing
+        <select id="ccamframe">
+          <option value="wide" selected>wide · fit everything</option>
+          <option value="close">close · follow the target</option>
+        </select>
+      </label>
+      <label>speed <input id="ccamspeed" type="range" min="0" max="200" value="30"></label>
+      <label>lens <input id="ccamlens" type="range" min="300" max="2000" value="900"></label>
+    </div>
+    <div class="grp">
+      <span class="glabel">jitter cam · midi view jumps</span>
+      <label>trigger device
+        <select id="jdev"><option value="">none</option></select>
+      </label>
+      <label>channel
+        <select id="jchan">
+          <option value="-1">all</option>
+          <option value="0">1</option>
+          <option value="1">2</option>
+          <option value="2">3</option>
+          <option value="3">4</option>
+          <option value="4">5</option>
+          <option value="5">6</option>
+          <option value="6">7</option>
+          <option value="7">8</option>
+          <option value="8">9</option>
+          <option value="9">10</option>
+          <option value="10">11</option>
+          <option value="11">12</option>
+          <option value="12">13</option>
+          <option value="13">14</option>
+          <option value="14">15</option>
+          <option value="15">16</option>
+        </select>
+      </label>
+      <label>yaw <input id="jyaw" type="range" min="0" max="1.5" step="0.01" value="0.6"></label>
+      <button id="jl-yaw" class="camtoggle">learn</button>
+      <label>pitch <input id="jpitch" type="range" min="0" max="1.5" step="0.01" value="0.4"></label>
+      <button id="jl-pitch" class="camtoggle">learn</button>
+      <label>zoom <input id="jzoom" type="range" min="0" max="0.9" step="0.01" value="0.5"></label>
+      <button id="jl-zoom" class="camtoggle">learn</button>
+    </div>
+    <div class="grp">
+      <span class="glabel">presets</span>
+      <label>name <input id="pname" type="text"></label>
+      <button id="psave">save</button>
+      <label>load
+        <select id="plist"></select>
+      </label>
+      <button id="pload">load</button>
+      <button id="pdel">delete</button>
+    </div>
+  </div>
+</div>
+
+<div id="bootwarn" hidden></div>
+<div id="devlog" style="display:none"></div>
+<div id="dbgovl" style="display:none"></div>
 <script src="sketch.js"></script>
 </body>
 </html>

@@ -1,92 +1,179 @@
+/* ---- type: Tamzen (MIT, amcchord/fonts-for-e-ink) at its native 16px ----
+   the chrome is a terminal: bitmap mono at native size (integer scaling keeps
+   the pixel grid crisp), green-on-black phosphor, square corners, no glow */
+@font-face {
+  font-family: 'Tamzen';
+  src: url('fonts/Tamzen8x16r.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+}
+@font-face {
+  font-family: 'Tamzen';
+  src: url('fonts/Tamzen8x16b.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+}
+
+:root {
+  /* the app is TWO colours: a ground and an ink. the derived steps are mixed from
+     the pair on `body` (below), where the palette override lands — declared on
+     :root they would substitute against the root pair and never re-resolve */
+  --bg: #000;
+  --ink: #fff;
+  color-scheme: dark;
+}
+
+/* binary palettes: the global config key `pal` → body[data-pal]; each preset is
+   exactly one ink/ground pair (named ground/ink in the UI) */
+body[data-pal="green"] { --bg: #000; --ink: #56d489; }
+body[data-pal="blackgreen"] { --bg: #56d489; --ink: #000; color-scheme: light; }
+body[data-pal="blackorange"] { --bg: #d97b29; --ink: #000; color-scheme: light; }
+body[data-pal="blackwhite"] { --bg: #fff; --ink: #000; color-scheme: light; }
+body[data-pal="cyanblack"] { --bg: #000; --ink: #52d7e0; }
+body[data-pal="cyanmagenta"] { --bg: #8d3f85; --ink: #52d7e0; color-scheme: light; }
+body[data-pal="magentablack"] { --bg: #000; --ink: #d456c9; }
+
+/* custom scrollbars: thin square thumbs in the palette's line colour */
+* { scrollbar-width: thin; scrollbar-color: var(--line2) transparent; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--line2); border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: var(--accent); border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-corner { background: transparent; }
+
 * { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; background: #fff; color: #000;
-  font-family: 'IBM Plex Mono', 'JetBrains Mono', ui-monospace, monospace; }
-body { display: flex; flex-direction: column; align-items: center; min-height: 100vh; }
+html, body { margin: 0; padding: 0;
+  font-family: 'Tamzen', ui-monospace, monospace; font-size: 16px; line-height: 1.4; }
+/* html stays unpainted so body's background propagates to the viewport canvas and
+   the ground follows the palette; the mixed steps resolve against body's own pair */
+body { overflow: hidden; background: var(--bg); color: var(--ink);
+  --dim: color-mix(in srgb, var(--ink) 55%, var(--bg));
+  --line: color-mix(in srgb, var(--ink) 16%, var(--bg));
+  --line2: color-mix(in srgb, var(--ink) 32%, var(--bg));
+  --accent: var(--ink);
+  --panel: color-mix(in srgb, var(--bg) 86%, transparent); }
 
-/* the frame is sized by JS to exactly the square's width, so no control row is
-   ever wider than the drawing */
-#frame { display: flex; flex-direction: column; align-items: stretch; }
+/* the square canvas, centred; everything around it is black */
+#stage { position: fixed; inset: 0; display: grid; place-items: center; }
+/* the square fills whatever the stage leaves (the edit dock pads the stage), so
+   it never sits under the controls; JS sets the padding from the dock's size */
+/* the square's CSS fallback size: layout() refines it (and pads the stage for the
+   dock), but even if that never runs the canvas must not collapse to 0x0 — a black
+   page with a live console was reported when the host lost its size */
+#canvas-host { margin: auto; width: min(100vw, 100vh); height: min(100vw, 100vh);
+  /* hairline in the palette's line colour: the light grounds (paper / orange /
+     green-inv) would otherwise swallow the white canvas square */
+  border: 1px solid var(--line); }
+#canvas-host canvas { width: 100% !important; height: 100% !important; display: block; }
 
-#ui { display: flex; align-items: center; gap: 12px; padding: 10px 16px;
-  border-bottom: 1px solid #000; position: sticky; top: 0; background: #fff;
-  width: 100%; flex-wrap: wrap; }
-#ui button { font: inherit; font-size: 11px; letter-spacing: 2pt; background: #fff;
-  color: #000; border: 1px solid #000; padding: 4px 12px; cursor: pointer; }
-#ui button:hover { background: #000; color: #fff; }
-#ui select { font: inherit; font-size: 11px; letter-spacing: 1pt; background: #fff;
-  color: #000; border: 1px solid #000; padding: 4px 8px; }
-#ui label { font-size: 11px; letter-spacing: 1pt; }
-#ui input { font: inherit; font-size: 11px; width: 90px; border: 1px solid #000; padding: 3px 6px; }
-#seedout { font-size: 10px; letter-spacing: 1pt; opacity: 0.6; }
-#ui input[type=range] { -webkit-appearance: none; appearance: none; width: 140px; height: 2px;
-  background: #000; outline: none; }
-#ui input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none;
-  width: 10px; height: 10px; background: #000; border: none; cursor: pointer; }
-#ui input[type=range]::-moz-range-thumb { width: 10px; height: 10px; background: #000; border: none; cursor: pointer; }
+/* ---- edge-reveal clusters (play / edit mode) ---- */
+.edge { position: fixed; z-index: 30; display: flex; opacity: 0; transition: opacity 0.18s; }
+.edge:hover, .edge:focus-within { opacity: 1; }
+body.perform .edge, body.cfg .edge { opacity: 0 !important; pointer-events: none; }
+/* edit mode keeps the navigation and mode clusters on screen (not hover-reveal):
+   the scene dropdown / prev / next and edit / config / perform / cc stay reachable
+   while the dock is open */
+body.edit .edge { opacity: 1; }
+.cluster { display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+  background: var(--panel); border: 1px solid var(--line); }
+.cluster select { min-width: 0; }
+.cluster button { font: inherit; font-size: 16px; text-transform: uppercase;
+  background: var(--bg); color: var(--ink); border: 1px solid var(--line2); padding: 4px 10px; cursor: pointer; }
+.cluster select { font: inherit; font-size: 16px;
+  background: var(--bg); color: var(--ink); border: 1px solid var(--line2); padding: 4px 10px; cursor: pointer; }
+.cluster button:hover, .cluster select:hover { color: var(--accent); border-color: var(--accent); }
+.cluster button:focus-visible, .cluster select:focus-visible { outline: 1px solid var(--accent); }
+.iconbtn { width: 40px; text-align: center; }
+.iconbtn.learnon { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+.iconbtn.set { border-color: var(--accent); }
 
-#canvas-host { display: flex; justify-content: center; padding: 0; width: 100%; }
-#canvas-host canvas { border: 1px solid #000; max-width: 100%; max-height: 72vh; width: auto; height: auto; }
+/* portrait: nav across the top, modes top-right. landscape: nav down the left,
+   modes bottom-left */
+#edge-nav { top: 0; left: 0; right: 0; height: 56px; justify-content: center; align-items: center; }
+#edge-mode { top: 0; right: 0; width: 56px; height: 56px; justify-content: flex-end; }
+#edge-mode .cluster { flex-direction: column; }
+@media (orientation: landscape) {
+  #edge-nav { top: 0; left: 0; bottom: 0; right: auto; width: 56px; height: auto;
+    justify-content: flex-start; align-items: flex-start; }
+  /* the cluster hugs its content at the top of the strip instead of stretching
+     down the whole viewport (a full-height column painted over the canvas) */
+  #edge-nav .cluster { max-height: none; }
+  #edge-nav .cluster { flex-direction: column; }
+  #edge-mode { top: auto; right: auto; bottom: 0; left: 0; width: 56px; height: 56px;
+    justify-content: flex-start; }
+  #edge-mode .cluster { flex-direction: row; }
+}
 
-/* one row per effect; the whole panel is exactly the square's width */
-#panel { display: flex; flex-direction: column; width: 100%; border-top: 1px solid #000; }
-/* every control group is a boxed .grp in a single column; the camera group is
-   always the last (bottom) group */
-#fxrows { display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
-  padding: 10px 16px; }
-.row { display: flex; align-items: center; gap: 12px; padding: 8px 16px;
-  border-top: 1px solid #000; flex-wrap: wrap; }
-.row label { font-size: 10px; letter-spacing: 1pt; display: flex; align-items: center; gap: 6px; }
-.row select { font: inherit; font-size: 10px; background: #fff; color: #000;
-  border: 1px solid #000; padding: 3px 6px; }
-.row button { font: inherit; font-size: 10px; letter-spacing: 2pt; background: #fff; color: #000;
-  border: 1px solid #000; padding: 3px 10px; cursor: pointer; }
-.row button:hover { background: #000; color: #fff; }
-.row input[type=range] { -webkit-appearance: none; appearance: none; width: 110px; height: 2px;
-  background: #000; outline: none; }
-.row input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none;
-  width: 9px; height: 9px; background: #000; border: none; cursor: pointer; }
-.row input[type=range]::-moz-range-thumb { width: 9px; height: 9px; background: #000; border: none; cursor: pointer; }
-#huebar { display: inline-block; width: 90px; height: 10px; border: 1px solid #000; }
+/* ---- edit dock: bottom in portrait, right in landscape ---- */
+#dock { position: fixed; z-index: 20; display: none; flex-direction: column; gap: 8px;
+  overflow: auto; background: var(--panel); border-top: 1px solid var(--line);
+  left: 0; right: 0; bottom: 0; max-height: 42vh; padding: 10px; }
+@media (orientation: landscape) {
+  #dock { left: auto; right: 0; top: 0; bottom: 0; width: 360px; max-height: none;
+    border-top: none; border-left: 1px solid var(--line); }
+}
+body.edit #dock { display: flex; }
 
-/* transition subphase groups, below the drawing — one line (row) per phase */
-#trans { display: none; flex-direction: column; align-items: flex-start; gap: 8px;
-  padding: 10px 16px; border-top: 1px solid #000; }
-/* the ii→iii phase column mirrors #trans: one boxed row per phase, padded away
-   from the canvas (never glued to it) */
-#trans3 { display: none; flex-direction: column; align-items: flex-start; gap: 8px;
-  padding: 10px 16px; border-top: 1px solid #000; }
-.grp { display: flex; align-items: center; gap: 8px; border: 1px solid #000; padding: 6px 10px; }
-.glabel { font-size: 9px; letter-spacing: 1pt; opacity: 0.7; }
-.grp label { font-size: 10px; letter-spacing: 1pt; display: flex; align-items: center; gap: 6px; }
-.grp select { font: inherit; font-size: 10px; background: #fff; color: #000; border: 1px solid #000; padding: 3px 6px; }
-.grp button { font: inherit; font-size: 10px; letter-spacing: 2pt; background: #fff; color: #000; border: 1px solid #000; padding: 3px 10px; cursor: pointer; }
-.grp button:hover { background: #000; color: #fff; }
-.grp input[type=range] { -webkit-appearance: none; appearance: none; width: 100px; height: 2px; background: #000; outline: none; }
-.grp input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 9px; height: 9px; background: #000; border: none; cursor: pointer; }
-.grp input[type=range]::-moz-range-thumb { width: 9px; height: 9px; background: #000; border: none; cursor: pointer; }
+.grp { display: flex; align-items: center; gap: 8px; border: 1px solid var(--line); padding: 6px 10px;
+  flex-wrap: wrap; }
+.glabel { font-size: 16px; text-transform: uppercase; color: var(--dim); }
+.grp label { font-size: 16px; display: flex; align-items: center; gap: 6px; }
+.grp select { font: inherit; font-size: 16px; background: var(--bg); color: var(--ink);
+  border: 1px solid var(--line2); padding: 3px 6px; }
+.grp button { font: inherit; font-size: 16px; text-transform: uppercase; background: var(--bg); color: var(--ink);
+  border: 1px solid var(--line2); padding: 3px 10px; cursor: pointer; }
+.grp button:hover { color: var(--accent); border-color: var(--accent); }
+.grp button:focus-visible, .grp select:focus-visible { outline: 1px solid var(--accent); }
+.grp input[type=range] { -webkit-appearance: none; appearance: none; width: 100px; height: 2px; background: var(--line2); outline: none; }
+.grp input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none;
+  width: 10px; height: 10px; background: var(--ink); border: none; cursor: pointer; }
+.grp input[type=range]::-moz-range-thumb { width: 10px; height: 10px; background: var(--ink); border: none; cursor: pointer; }
+.grp input[type=number], .grp input[type=text] { font: inherit; font-size: 16px; background: var(--bg);
+  color: var(--ink); border: 1px solid var(--line2); padding: 3px 6px; width: 90px; }
+#fxrows { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+#trans, #trans3, #treegrp, #transcv { display: none; flex-direction: column; align-items: flex-start; gap: 8px; }
+#huebar { display: inline-block; width: 90px; height: 10px; border: 1px solid var(--line2); }
+#seedout { font-size: 16px; color: var(--dim); }
 
-/* dedicated camera group: always visible, one line of controls */
-#camgrp { display: flex; flex-direction: column; align-items: flex-start; gap: 8px;
-  padding: 10px 16px; border-top: 1px solid #000; }
-#treegrp { display: none; flex-direction: column; align-items: flex-start; gap: 8px;
-  padding: 10px 16px; border-top: 1px solid #000; }
-
-/* phase groups carry an active indicator; inactive phases are greyed but stay
-   clickable so their settings can still be changed while another phase runs */
-.grp .phdot { width: 8px; height: 8px; border: 1px solid #000; border-radius: 50%;
+/* transition subphase groups: active indicator; inactive greyed but clickable */
+.grp .phdot { width: 8px; height: 8px; border: 1px solid var(--ink);
   display: inline-block; flex: none; }
-.grp.active .phdot { background: #000; }
+.grp.active .phdot { background: var(--accent); border-color: var(--accent); }
 .grp.idle { opacity: 0.35; }
 .grp.idle:hover { opacity: 0.7; }
-.camtoggle.on { background: #000; color: #fff; }
-/* camera config overlay: semi-transparent, so the view stays visible (and keeps
-   moving) while the camera is being configured; opened from the scene page's
-   "open cam config" button */
-#camcfg { position: fixed; inset: 0; display: none; align-items: center;
-  justify-content: center; background: rgba(255, 255, 255, 0.45); z-index: 40; }
-#camcfg .ccfg { display: flex; flex-direction: column; align-items: flex-start;
-  gap: 10px; max-width: 780px; max-height: 86vh; overflow: auto; padding: 14px;
-  background: rgba(255, 255, 255, 0.85); border: 1px solid #000; }
-#camcfg .ccfg .grp { flex-wrap: wrap; }
-#camcfg .ccfg input[type=text] { font: inherit; font-size: 10px; background: #fff;
-  color: #000; border: 1px solid #000; padding: 3px 6px; width: 120px; }
+.camtoggle.on { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+button:disabled { opacity: 0.35; pointer-events: none; }
+
+/* CC learn chips: hidden until learn mode is enabled; then every learnable
+   control shows its mapping (or a "learn" button to bind one) next to it */
+.ccchip { display: none; font: inherit; font-size: 16px; background: var(--bg);
+  color: var(--dim); border: 1px dashed var(--line2); padding: 1px 5px; cursor: pointer; }
+body.learn .ccchip { display: inline-block; }
+.ccchip:hover { color: var(--accent); border-color: var(--accent); }
+.ccchip.armed { background: var(--accent); color: var(--bg); border-style: solid; border-color: var(--accent); }
+.ccchip.set { color: var(--ink); border-style: solid; }
+
+/* ---- config overlay ---- */
+#cfg { position: fixed; inset: 0; z-index: 40; display: none; align-items: center;
+  justify-content: center; background: rgba(0, 0, 0, 0.88); }
+#cfg .ccfg { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 10px;
+  max-width: 820px; max-height: 88vh; overflow: auto; padding: 14px;
+  background: var(--bg); border: 1px solid var(--line2); }
+/* the close button sits in the top-right corner of the config window */
+#cfgclose { position: absolute; top: 8px; right: 8px; z-index: 1; }
+#cfg .ccfg input[type=text] { font: inherit; font-size: 16px; background: var(--bg); color: var(--ink);
+  border: 1px solid var(--line2); padding: 3px 6px; width: 120px; }
+
+/* dev / debug overlays */
+/* boot diagnostics: shown only when the canvas never became visible */
+#bootwarn {
+  position: fixed; left: 8px; bottom: 8px; z-index: 60; max-width: 72ch;
+  background: #2a0d0d; color: #f0c0c0; font: 16px/1.4 'Tamzen', ui-monospace, monospace;
+  padding: 8px 10px; white-space: pre-wrap; border: 1px solid #803030;
+}
+#devlog { position: fixed; left: 8px; bottom: 8px; z-index: 50; max-width: 46vw; max-height: 30vh;
+  overflow: auto; font-size: 16px; line-height: 1.4; opacity: 0.85; color: var(--ink);
+  background: var(--panel); border: 1px solid var(--line); padding: 6px 8px; pointer-events: none; }
+#dbgovl { position: fixed; right: 8px; bottom: 8px; z-index: 50; font-size: 16px; line-height: 1.4;
+  color: var(--ink); background: var(--panel); border: 1px solid var(--line); padding: 6px 8px;
+  pointer-events: none; white-space: pre; }

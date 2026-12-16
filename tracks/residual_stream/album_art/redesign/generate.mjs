@@ -6,9 +6,9 @@ const DIR = dirname(fileURLToPath(import.meta.url));
 mkdirSync(DIR, { recursive: true });
 
 const VW = 1000;
-const VH = 800;
+const VH = 1000;
 const RX = 500;
-const RY = 430;
+const RY = 530;
 
 const mulberry32 = (a) => () => {
   a |= 0; a = (a + 0x6d2b79f5) | 0;
@@ -151,7 +151,7 @@ const ALG = {
 };
 
 const CAM = { yaw: 0.2, pitch: 0.15, f: 900, dist: 200, lw: 1 };
-const BOX = { x: 250, y: 110, w: 500, h: 500 };
+const BOX = { x: 250, y: 210, w: 500, h: 500 };
 
 const state3 = () => {
   seed(7);
@@ -243,7 +243,7 @@ const figureSVG = (st) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${VW} ${VH}" width="${VW}" height="${VH}">` +
   `<rect width="${VW}" height="${VH}" fill="#fff"/>` +
   st.fn() +
-  `<text x="${VW / 2}" y="760" font-family="'IBM Plex Mono','JetBrains Mono',monospace" font-size="26" letter-spacing="8" text-anchor="middle" fill="#000">${st.n}. ${st.name}</text>` +
+  `<text x="${VW / 2}" y="950" font-family="'IBM Plex Mono','JetBrains Mono',monospace" font-size="26" letter-spacing="8" text-anchor="middle" fill="#000">${st.n}. ${st.name}</text>` +
   `</svg>`;
 
 const iconSVG = (st, cx, cy, w, extra = '') => {
