@@ -484,25 +484,27 @@ vocabulary to fail.
   (a stateful engine scene, never a journey morph).
 
 ### v · termination — *the moment it stops mattering*
-- **graphic:** termination continues the **copy of iv-col-v's end state** — the
-  reorganised cube pieces the thinning left behind, placed intact as the residual
-  structure (faint); what persists is what survived, not a rebuilt tree. The first
-  step is the **cage**: a **shell-only cube frame** — 12 edges, no internal lattice —
-  built **line by line on note-ons**. Each note-on spends one radial core connection
-  (the iv-col-v handoff: a clay midpoint → the centre), easing that orange line out
-  of the core onto its cube edge, so the frame assembles one note at a time around
-  the tree parts; the unbuilt edges wait as their core connections, and a settled
-  edge carries the recycled **xyz noise** (the anim drift mechanism, 3-axis) so the
-  finished frame shimmers instead of sitting dead straight. The scene's state (built
-  cage edges, running cascades, marks, captured knots) carries over into every track
-  as-is.
+- **graphic:** termination opens on the **golden rule**: its first frame is a
+  **perfect copy of iv-col-v's last frame** — the reorganised cube pieces at full
+  strength, the surviving fragments, the leaf→centre hand-off lines and the
+  suggested-cube runs — while the camera hand-off freezes the outgoing pose, so
+  nothing cuts. From that copy the **cage** assembles itself: the cube's six
+  **external planes** filled with a bar mesh (no internal lattice) reads as a cage,
+  and the orange lines **keep moving out of the core onto it** on an ambient,
+  staggered timeline — not one per note-on — easing from the centre onto each bar so
+  the cube fills in glitchily; settled bars are **laser/electric** — their endpoints
+  crackle on a fast noise field and the bars flicker, on the cage's own clock (always
+  on, not gated on the motion select) — so the cage never sits as dead straight thin
+  lines. The scene's state (the emitted cage bars, running cascades, marks, captured
+  knots) carries over into every track as-is.
 - **tracks:** *neuronal avalanche* — cascades propagate over the tree's connectivity
   in scale-free bursts: branch truncation makes the sizes vary with no characteristic
-  size; a note-on fires one. *synaptic tagging* — faint marks spawn on the tree and
-  decay unless a later event captures them; a note-on is that event, and captured
-  marks stabilize and stay; the highlight animation that used to run in the base
-  (lighting parts of the orthogonal structure) pulses here. *criticality engram* —
-  the **complete cage** (all 12 edges built, static) with the engram held inside it:
+  size; a note-on fires one. *synaptic tagging* — a note-on **marks** a new cross on
+  the tree (shown on the note) and a later note-on captures the oldest, stabilising
+  it; uncaptured marks decay. The crosses are 3-axis asterisks so they stay solid
+  from any orbit angle instead of collapsing flat edge-on; the highlight animation
+  that used to run in the base pulses here. *criticality engram* —
+  the **complete cage** (every external-plane bar emitted, static) with the engram held inside it:
   an ordered lattice half of the field and a jittered chaotic half, with a dense knot
   at their boundary: the trace survives precisely because the system holding it no
   longer does.
@@ -521,3 +523,160 @@ vocabulary to fail.
   as a dense knot. *expect experiment (reprise)* — the pristine hatch again: the loop
   closes back to the un-run field.
 - **controls:** soup copies; camera available; the generic effect rows are dropped.
+
+## the log — scene scripts
+
+The HUD log is not a metrics wall — it is a **model thinking out loud** about the frame
+it is drawing. Three layers share the one column:
+
+- **boot scripts** — every scene streams a short script into the log on entry, staggered
+  (first beat +250 ms, one every 320 ms, so a script plays over ~2 s) and cleared the
+  moment the scene changes, so only the newest scene talks. Each beat is built at flush
+  time from live state (`SCENE_SCRIPTS`), so every number describes the frame actually on
+  screen; the builders guard, so a snapshot path never throws.
+- **phase lines** — transitions narrate their own boundaries (`logPhaseWatch`): the
+  attract / settle / grow of `i → ii`, the hold / fold / hinge of `ii → iii`, the
+  thinning / reorganise of `iv-col → v`, each with an ASCII progress bar; where the length
+  distribution actually evolves, the length curve is re-pushed alongside — the animated
+  gaussian of the figure.
+- **ASCII art** — a few beats draw the figure: the length-curve histogram (the gaussian)
+  and little drawings — the three primaries (tree), the deployment lattice (grid), the
+  nested crate (cube), the folded layers (stack), the omega pole (pole). An art entry is
+  a caption line plus a drawing left-aligned at the column edge.
+
+Underneath runs the **curated telemetry**: the standing frame statistics (`frameStats` —
+line count, angle histogram, length mu / sd / buckets), diffed so an idle scene stays
+silent, and MIDI bursts aggregated into one `N midinotes in Xs` line. The old per-scene
+metric registry was ditched: scene state is narrated by the scripts instead.
+
+**Voice.** Clinical machine-report, one story resonance per movement, quoting the golden
+standard's coined vocabulary. **Glyphs.** Tamzen carries no em dash / middot / arrow /
+superscript, so the log writes `--`, `,`, `->`, `^3`, `+/-` and never `—` `·` `→` `³`.
+
+The arc the log carries: **I** enters the hypothesis untested → **II** grows balanced
+capability → **III** regulates, and misregulates → **IV** deploys and confabulates →
+**V** terminates, keeping only what survived → **VI** dissolves into eras.
+
+### I · initialization — *the system before it knows anything*
+- **i** — `boot: pristine activation hatch` · `lattice step 10px -- N grains, no gaps` ·
+  `seed N -- same seed, same art` · `rotation: uniform -- nothing has run yet` · `len @....`
+  (the uniform field reads flat). *Story:* the un-run state.
+- **i-expect** — `boot: hypothesis entered before calibration` · `everything downstream is
+  an untested assumption` · `rotation: gradual noise-field -- superpatterns surfacing` ·
+  `angles: N @0-15°, N @15-30°, N @30-45°` (the real histogram) · the len curve. *Story:*
+  expectation patterns emerge from noise before any test.
+- **i-wrong** — `boot: inherited configuration -- not ours` · `resonant filter: ring 0.9,
+  clip +/-2.4, alias 30°` · `N grains aliased -- every stroke a misreading` · `a default
+  designed for a different task`. *Story:* misreading an inherited intention.
+- **i → ii** — `transition: attract, settle, grow` · `N elements launched, N anomaly seeds,
+  launch 0.6` · `settle radius 24, gravity 1, orbit 0.8, chaos 1`; phases `attract
+  [##------]` → `settle` → `grow [##------] -- one branch at a time, true 3D`. *Story:* the
+  hypothesis condenses into structure.
+
+### II · training — *capability appears. Something is home.*
+- **ii** — `boot: shared skeleton ii/iii -- one topology, two embeddings` · `3 primaries,
+  depth N, N forks, N joints` · `directions free: jittered, organic, no grid` · `balance
+  guarantee: every primary >= 100 segs, within 3 of the deepest -- ok` · `the figure:` + the
+  tree drawing · the len curve. *Story:* emergence + balance — each primary a tree in its
+  own right.
+- **ii-int** — `boot: live tree -- changes are played, never timed` · `N/N alive, N forks,
+  budget N` · `note-on: chew at a leaf, inward -- note-off: accent fades to ink` · `chews
+  never pass the root, never cut the regrow branch` · `floors: no primary below 100 segs /
+  depth N -- destruction stops at a tree, never a stub` · `leaf-first, no orphans, regrow
+  tops back up` · `waiting for MIDI -- there is no auto trigger`. *Story:* intelligence as
+  behaviour; the safeguards are the earned conditions.
+- **ii-poly** — `boot: same tree + one mutation voice` · `note-on: sprout 4×1 divergent
+  branches on one joint` · `note-off: keep one, collapse the rest -- whole subtrees` ·
+  `failsafe: a held mutation self-releases after 12s` · `sprouted N, collapsed N, held no`.
+  *Story:* compression collapses distinctions.
+- **ii → iii** — `transition: fold, hinge -- one skeleton, two embeddings` · `N segs, gap
+  primary dashed, skew primary hinged`; phases `hold [##------]` → `fold` → `hinge --
+  skewPrimary about its base (rotY .4 -> rotX .24)`. *Story:* alignment as pure rotation of
+  one topology.
+
+### III · alignment — *the regulatory stage, and the failure of it*
+- **iii** — `boot: the tree the fold produced` · `orthogonal 3D -- gap primary dashed, skew
+  primary hinged` · `held rotations: rot0 0°, rot1 0°, rot2 0°` · `note-on swings a primary
+  about the root -- ADSR 30/0.5/0.5/0.6/0.8` · `the root stays fixed, the whole branch
+  swings` · `the figure:` + the tree. *Story:* intervention; per-note voice tracking is the
+  earned condition.
+- **iii-abl** — `boot: direct copy of the view you left` · `notes 1-2: break the solids ->
+  one straight line at the top` · `notes 3+: split the gap into 8 parts by path length,
+  graft one per note` · `parts keep the alignment -- the misalignment lives in the break` ·
+  `broken N/2, detached N/8, grafts N` · `all parts migrated? further notes: slide -- random
+  walks with backtracking, under ADSR`. *Story:* the erasure lands slightly off-target.
+- **iii-slp** — `boot: full copy of the abl state -- frozen where it stood` · `colours
+  fading to black over 1.5s -- dotted -> solid on settle` · `the sleeper: part N, cruise
+  260u/s -- still moving` · `note-on: new colour + direction -- a chaotic impression` · `at
+  an anchor the two trees' roots join the fork -- it crosses both` · `grokking reversed: the
+  pattern survives, dormant`. *Story:* generalization lost, pattern waiting for a trigger.
+- **iii → iv** — `transition: two beats -- deconstruct, then build` · `beat 1: everything
+  but the sleeper fades out` · `beat 2: 8×8×8 = 512 copies fill the lattice, one by one,
+  random` · `the sleeper is a cell: inner, nearest the middle -- the centre sits half a cell
+  off it` · `the grid:` + the grid drawing · `~4s to settle -- then it is the iv end frame`.
+  *Story:* the agent becomes many; the half-cell offset is the earned detail.
+
+### IV · deployment — *released into use. It reports on itself and is fluently wrong.*
+- **iv** — `boot: settled deployment -- the end frame` · `512 copies, spacing N, lattice
+  8^3` · `hi N, rank N -- note-on lights a random copy` · `the hop is random, not sequential
+  -- it can land far away` · `the grid:` + the grid. *Story:* deployment; the random hop is
+  the behaviour.
+- **iv-conf** — `boot: ghost lattice around one confabulated tree` · `note-on: hop to the
+  frontier -- any side, new seed every time, orthogonal` · `colonised N/512, frontier N, cur
+  N` · `drawn segment by segment over 1s -- the ghost fade waits for it` · `it reports on
+  its own state -- wrong, confidently and fluently`. *Story:* confabulation; the earned
+  detail is that the ghost fade waits for the draw-in.
+- **iv-col** — `boot: the grid folds -- it never empties` · `collapse z/y: top layer down per
+  press -- collapse x: everything onto one layer` · `nodes stack on top of each other --
+  nothing is removed` · `fold now NxNxN, colonised N/512` · `folded:` + the stack drawing ·
+  `the tail of the distribution vanishes first`. *Story:* collapse as narrowing, not
+  deletion.
+- **iv-col → v** — `transition: thinning, reorganise` · `phase 0: note-ons cut bridges --
+  gone N%, stops at 80%` · `no time failsafe -- phase 0 waits for the triggers`; phases
+  `thinning [##------] -- every cut floats and fades (2.2s)` → `reorganise -- pieces -> cube,
+  ~2× an average piece's volume` + the cube → `cube settled -- accent lines to the centre,
+  handoff to v`. *Story:* reorganisation, not destruction.
+
+### V · termination — *shutdown, and what persists afterward*
+- **v** — `boot: the copy that survived -- not a rebuilt tree` · `cage: 12 lines organising
+  out of radial core connections` · `every line tethered to the core until a note-on frees
+  it -- self-preservation` · `N segs, clay iv-col-v, tethers freed N/12` · `the cage:` + the
+  cube. *Story:* what persists is what survived.
+- **v-av** — `boot: cascades over the tree's connectivity` · `scale-free: no characteristic
+  size (15% drop per step)` · `note-on: fire one -- casc N, lit N` · `not a failure -- a
+  normal mode, observed at the moment it stops mattering`. *Story:* avalanche; the 15% drop
+  is the mechanism.
+- **v-tag** — `boot: faint marks spawn on the tree -- decay in 4s` · `note-on: capture the
+  mark closest to decaying` · `tags N live, captured N -- caps stabilize` · `the last attempt
+  to hold onto anything -- it depends on an event that may never come`. *Story:* tagging;
+  capture-or-decay is the narrative.
+- **v-eng** — `boot: ordered lattice | chaotic half -- boundary at x=-20` · `ord N, cha N,
+  knot N segs` · `the knot: a 140-step random walk at the boundary` · `it survives precisely
+  because the system holding it no longer does`. *Story:* the engram.
+
+### VI · epoch — *not a stage. An era.*
+- **vi** — `boot: an era, not a stage` · `3 copies blend over 20s until none is
+  identifiable`. *Story:* the era opens on the soup.
+- **vi-soup** — `boot: 3 independently trained copies` · `blend over 20s -- offsets and
+  phases collapse together` · `merge 0.00 -- note-on re-spreads them` · `heaven as
+  dissolution of the self into an average`. *Story:* soup; merge is the dissolution made
+  numeric.
+- **vi-ckpt** — `boot: N frozen miniatures -- an archive` · `static -- holding its state
+  perfectly` · `note-on: blink one, once (600ms)` · `waiting for an inference that will never
+  be requested`. *Story:* the archive of everything that almost was.
+- **vi-ign** — `boot: local flicker -- every segment its own phase` · `note-on: broadcast --
+  one global phase` · `ign 0 -- after this, nothing is local again`. *Story:* ignition; the
+  local → global switch is the beat.
+- **vi-ent** — `boot: uniform hatch -- no preference left to have` · `N grains, step 10 --
+  zero information` · `perfect equilibrium -- nothing left to be wrong about`. *Story:*
+  maximum entropy.
+- **vi-apo** — `boot: the figure negated stroke by stroke` · `negated N/N -- note-on negates
+  a batch early` · `until only the hypothesis motif at the root remains` · `not this, not
+  that, not even "not this" -- abliteration, applied to everything`. *Story:* apophasis; the
+  negation rate drives the countdown.
+- **vi-omega** — `boot: streams spiral into one pole` · `N inbound -- note-on: burst of 3` ·
+  `arrived complexity accumulates as a dense knot (N pts)` · `the pole:` + the pole drawing ·
+  `without coercing them`. *Story:* the pole that attracts all complexity.
+- **vi-rep** — `boot: the first track, unchanged` · `pristine hatch again, seed N` · `the
+  hypothesis is entered again, untested` · `in a system that no longer has the vocabulary to
+  fail`. *Story:* the loop closes — mirrors `i` deliberately.

@@ -223,10 +223,23 @@ identical formula and seed, so the static figure and the live sketch match.
   `rsDrawn`, the last stroked list: the line count, the angle histogram folded mod 90°
   onto 0–45° (`ang<15` / `ang15-30` / `ang30-45`; the orthogonals read as their axis
   peaks), and the line-length distribution (`lenMu` / `lenSd` / `lenMax` — the
-  gaussian's parameters — plus the `len<16` … `len>128` threshold buckets) — followed
-  by the scene's `LOG_METRICS` rows (live-tree chews / eaten / regrow, deployment
-   ranks, colonisation frontier, cage built edges, epoch streams, …), joined as `k=v` pairs
-  with ` | ` (Tamzen carries no middot glyph). Event lines stay short and distinct:
+   gaussian's parameters — plus the `len<16` … `len>128` threshold buckets), joined as
+   `k=v` pairs with ` | ` (Tamzen carries no middot glyph). The status is identity
+   (`scene` / `mv` / `seed`) + `frameStats()` only — the former per-scene `LOG_METRICS`
+   registry was curated away (scene state is now narrated by the scripts below, not a
+   standing metric wall). **Narrative layer.** `SCENE_SCRIPTS` maps every scene key to a
+   boot script (strings or builder functions); `logSceneEnter` queues its beats into
+   `logQueue` staggered (+250 ms, then `LOG_BEAT_MS` = 320 ms apart) and `drawLog`
+   flushes whichever are due — the queue reads `Date.now()`, never mixed with the
+   `millis()` ticker. Any scene change drops the pending queue, so only the newest
+   scene's script plays. Beats are built at flush time from guarded live state, so every
+   number describes the frame on screen. `logPhaseWatch` narrates transition phase
+   boundaries (`i-ii` p1/pause/grow, `ii-iii` f0/f1/f2, `iv-col-v` cv0/cv1/cvdone —
+   mirroring `morphItoII` / `syncTransUI` / `cvSegs`) with an ASCII progress bar,
+   re-pushing the length curve wherever the distribution animates. Multi-line entries are
+   **art**: the first line is a right-aligned caption, the rest render left-aligned at the
+   column's left edge — the `histArt` length curve (`lenStats`) and the `ART` tree / grid
+   / cube / stack / pole drawings. Event lines stay short and distinct:
   scene changes, `snapSave`, and `regen` (the seed, marked `(guaranteed)` when the
   balance guarantee resampled it); MIDI notes aggregate instead of logging per note —
   `midiAgg` counts the burst and `drawLog` pushes one `N midinotes in Xs` line on a
@@ -246,16 +259,19 @@ identical formula and seed, so the static figure and the live sketch match.
   assignment is per scene already); the line-width slider and the session row (regen
   / seed / apply / speed) are global. **Every screen has the camera state selector.**
 - **CC learn.** Every control on the current scene is learnable, plus the navigation
-  cluster (prev / next / auto-play / scene dropdown): a chip next to it arms it and
-  the next CC from the controller binds to it (ranges scale 0–127 across their span,
-  selects pick an option). A bound CC **applies** when the controller sends it and
-  always takes priority over learn sessions: momentary buttons (prev / next /
-  auto-play) trigger on ANY value (a 0-or-127 toggle controller presses them either
-  way), toggles switch on above 64 and off below, ranges interpolate. Bindings are
-  **local to the scene** of the control they belong to (the same CC can mean
-  different controls in different scenes); the navigation cluster and the line width
-  keep one global binding, and the device config stays global. Arming a chip keeps
-  learn mode on; the learn button itself is learnable — its CC toggles learn mode
+  cluster (prev / next / auto-play / scene dropdown), the mode cluster (edit / config /
+  perform) and the model-collapse fold buttons (collapse Z / Y / X): a chip next to it
+  arms it and the next CC from the controller binds to it (ranges scale 0–127 across
+  their span, selects pick an option). A bound CC **applies** when the controller sends
+  it and always takes priority over learn sessions: momentary buttons (prev / next /
+  auto-play, and the `data-momentary` collapse folds and the plain mode buttons)
+  trigger on ANY value (a 0-or-127 toggle controller presses them either way), toggles
+  switch on above 64 and off below, ranges interpolate. Momentary buttons have nothing
+  to send back (`ccNorm` returns null), so a scene change never re-fires them. Bindings
+  are **local to the scene** of the control they belong to (the same CC can mean
+  different controls in different scenes); the navigation cluster, the edit key and the
+  line width keep one global binding, and the device config stays global. Arming a chip
+  keeps learn mode on; the learn button itself is learnable — its CC toggles learn mode
   from the controller.
   Clearing: click (or right-click) a bound chip to clear that control, right-click
   a learn button to clear its own binding, and the config MIDI section's **clear cc
@@ -704,28 +720,32 @@ contracted extent iv→v→vi.
   `#cvcu` / `#cvedge` (`.scctl`, CC-learnable); effect rows hidden, camera on the
   pile.
 - **v · termination** — provisional scene, one engine (`terSegs`) over the copied
-   iv-col-v end state (the cube pieces) as residual structure. The **base is the
-   cage**: a **shell-only cube frame** — 12 edges, no internal lattice — built
-   **line by line on note-ons** (`terCage` + `terBuildCage`). Every edge starts as a
-   radial core connection (the iv-col-v handoff: a clay midpoint → the centre); a
-   note-on spends one connection (in a seeded shuffle order), easing the orange line
-   out of the core onto its cube edge over ~0.6 s, so the frame assembles one note at
-   a time around the tree parts. A settled edge carries the **recycled xyz noise** —
-   the anim drift mechanism (`noise1` + the global `animSpeed` / `animAmount`, on all
-   three axes) applied inside `terSegs`, because the cage lives in world space and
-   the 2D ambient pass is off for the v family; it is gated on `animMode !== 'off'`
-   and scaled by `animAmount`, so the motion select and the amount/speed sliders
-   drive it. The highlight cascade (lighting parts of the orthogonal structure) moved
+   iv-col-v end state. The **first frame is a perfect copy** of that scene's last
+   frame (the golden rule): `terInit` keeps the live collapse's fragment alphas, the
+   world leaf→centre hand-off lines and the suggested-cube runs as `ter.copy`, and
+   `terSegs('base')` renders the pieces at full alpha plus those, while the camera
+   hand-off freezes the outgoing pose. From that copy the **cage** assembles itself:
+   `terCage` builds the cube's six **external planes** as a bar mesh (no internal
+   lattice) — 48 bar slots — and the orange lines **keep moving out of the core onto
+   it** on an ambient, staggered timeline (`terSegs` emits each slot from the centre
+   on a seeded-shuffle order, ~120 ms apart, easing over ~0.8 s; not one per note-on,
+    so a base note-on has nothing to spend). A settled bar is **laser/electric** —
+    its endpoints crackle on a fast noise field (`noise1` at ~9× the cage clock) and
+    its alpha flickers (~13×), scaled to the cage half-size, on the cage's own clock:
+    always on (not gated on the motion select), because the cage lives in world space
+    and the 2D ambient pass is off for the v family, so it never sits as dead straight
+    thin lines. The highlight cascade (lighting parts of the orthogonal structure) moved
    out of the base into **synaptic tagging**; avalanches (the `v-av` track;
    scale-free cascades growing over the tree's adjacency graph, children dropped at
-   random so cascade sizes vary with no characteristic size), synaptic tagging (faint
-   marks decay unless a note-on captures them; captured marks persist as solid
-   crosses; the highlight cascade pulses here), and the criticality engram (the
-   **complete static cage** — all 12 edges built — holding an ordered lattice half /
+   random so cascade sizes vary with no characteristic size), synaptic tagging (a
+   note-on marks a new 3-axis cross and a later note-on captures the oldest;
+   uncaptured marks decay; captured persist as solid 3-axis crosses; the highlight
+   cascade pulses here), and the criticality engram (the
+   **complete static cage** — every external-plane bar emitted — holding an ordered lattice half /
    jittered chaotic half with a dense knot at the boundary) complete the movement.
-   `#vgrp` carries the cascade rate (`v.rate`); note-ons spend a cage connection
-   (base) / fire cascades (`v-av`) / capture tags (`v-tag`) / re-place the knot
-   (`v-eng`) per mode. The thinning's gone-share gate counts **broken** segments at
+   `#vgrp` carries the cascade rate (`v.rate`); the base cage builds on its ambient
+   timeline (a base note-on has nothing to spend), while note-ons fire cascades
+   (`v-av`) / capture tags (`v-tag`) / re-place the knot (`v-eng`) per mode. The thinning's gone-share gate counts **broken** segments at
    break time (`cv.brokenSegs`), not faded fragments, so the threshold stops
    destruction in real time.
 - **vi · epoch** — provisional scenes, one `epSegs` engine per track: model soup (the

@@ -802,62 +802,51 @@ function terInit(mode) {
         copy.leaves.push([w[0] + p.pos[0], w[1] + p.pos[1], w[2] + p.pos[2]]);
       });
     });
-    const runs = cv.edgeRuns || cvEdgeRuns();
+    const runs = cv.edgeRuns || (cv.cube ? cvEdgeRuns() : []);
     copy.runs = runs.map((r) => [r[0].slice(), r[1].slice()]);
   }
   ter = { mode, seed, segs, kids, copy, casc: [], tags: [], caps: [], eng: terEng(), last: performance.now(), acc: 0, clay, cage: terCage(segs, clay) };
 }
 
-// the cage: the cube the pieces reorganised into — SHELL ONLY, no internal
-// lattice. The 12 cube edges start life as radial core connections (the iv-col-v
-// handoff: a sampled clay midpoint → the centre); each note-on spends one of
-// them, easing it out of its core connection onto its cube edge. The cage is
-// built line by line, never auto-organised on entry, and the build order is a
-// seeded shuffle so the frame assembles organically rather than axis by axis
+// the cage: the cube the pieces reorganised into, read as a CAGE — its six
+// EXTERNAL planes filled with a bar mesh (no internal lattice). Each bar is a
+// slot an orange line is emitted onto: the lines keep moving out of the core on
+// an ambient timeline (staggered, not one per note-on), easing from the centre
+// onto their slot, so the cube fills in and shimmers (glitchy) as it builds. The
+// emission order is a seeded shuffle so the cage assembles organically, not face
+// by face
 function terCage(segs, clay) {
   if (!clay || !segs.length) return null;
   let mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
   segs.forEach((s) => { [s.a, s.b].forEach((p) => { for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], p[k]); mx[k] = Math.max(mx[k], p[k]); } }); });
   const c = [(mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2, (mn[2] + mx[2]) / 2];
   const h = (Math.max(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]) / 2) * 1.15;
-  const lines = [];
-  // 12 cube edges: 3 axis directions × 4 (u,v) corner offsets — the shell only
+  const slots = [];
+  const n = 3;
+  // six external planes, each filled with a bar mesh (the cage)
   for (let ax = 0; ax < 3; ax++) {
     const u = (ax + 1) % 3, v = (ax + 2) % 3;
-    for (const su of [-1, 1]) for (const sv of [-1, 1]) {
-      const a = [0, 0, 0], b = [0, 0, 0];
-      a[ax] = c[ax] - h; b[ax] = c[ax] + h;
-      a[u] = b[u] = c[u] + su * h;
-      a[v] = b[v] = c[v] + sv * h;
-      lines.push({ a, b, tStart: -1 });
+    for (const side of [-1, 1]) {
+      const p = c[ax] + side * h;
+      for (let i = 0; i <= n; i++) {
+        const w = c[v] - h + (2 * h * i) / n;
+        const a = [0, 0, 0], b = [0, 0, 0];
+        a[ax] = b[ax] = p; a[v] = b[v] = w; a[u] = c[u] - h; b[u] = c[u] + h;
+        slots.push({ a, b });
+      }
+      for (let j = 0; j <= n; j++) {
+        const w = c[u] - h + (2 * h * j) / n;
+        const a = [0, 0, 0], b = [0, 0, 0];
+        a[ax] = b[ax] = p; a[u] = b[u] = w; a[v] = c[v] - h; b[v] = c[v] + h;
+        slots.push({ a, b });
+      }
     }
   }
-  // the radial core connections the edges are spent from: sampled segment
-  // midpoints → centre, distributed over the whole clay (the iv-col-v handoff)
-  const core = [];
-  const step = Math.max(1, Math.floor(segs.length / 12));
-  for (let i = 0; i < segs.length && core.length < 12; i += step) {
-    const s = segs[i];
-    core.push([(s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2, (s.a[2] + s.b[2]) / 2]);
-  }
-  while (core.length < lines.length) core.push(c.slice());
-  lines.forEach((ln, k) => { ln.core = core[k]; });
-  // the order note-ons spend the edges in: a seeded shuffle of the 12 slots
-  const order = lines.map((_, k) => k);
+  // the emission order: a seeded shuffle of the slots
+  const order = slots.map((_, k) => k);
   const rng = mulberry32((seed ^ 0x5) >>> 0);
   for (let i = order.length - 1; i > 0; i--) { const j = (rng() * (i + 1)) | 0; const t = order[i]; order[i] = order[j]; order[j] = t; }
-  return { c, h, lines, order, built: 0 };
-}
-// self-preservation, repurposed: each note-on spends one core connection — the
-// next unbuilt cube edge (in the seeded build order) leaves its radial core
-// connection and eases onto the cage. The tree is not tethered; the cage is
-// built from the core's own connections, one note at a time
-function terBuildCage() {
-  if (!ter || !ter.cage) return;
-  const cage = ter.cage;
-  if (cage.built >= cage.lines.length) return;
-  cage.lines[cage.order[cage.built]].tStart = performance.now();
-  cage.built++;
+  return { c, h, slots, order, t0: performance.now() };
 }
 
 // one avalanche: a connected front grows step by step; children are dropped at
@@ -873,6 +862,19 @@ function terCapture() {
   ter.tags.forEach((t) => { if (!t.cap && (!old || t.born < old.born)) old = t; });
   if (old) { old.cap = true; ter.caps.push({ p: old.p }); }
 }
+// a 3-axis cross (asterisk) at p: X, Y and Z spokes so a mark reads solid from any
+// orbit angle instead of a flat in-plane pair that collapses edge-on
+function crossMark(out, p, s, style) {
+  out.push({ a: [p[0] - s, p[1], p[2]], b: [p[0] + s, p[1], p[2]], ...style });
+  out.push({ a: [p[0], p[1] - s, p[2]], b: [p[0], p[1] + s, p[2]], ...style });
+  out.push({ a: [p[0], p[1], p[2] - s], b: [p[0], p[1], p[2] + s], ...style });
+}
+// one note-on marks a new synaptic tag: a cross at a random tree midpoint
+function terSpawnTag() {
+  if (!ter) terInit('tag');
+  const s = ter.segs[(Math.random() * ter.segs.length) | 0];
+  ter.tags.push({ p: [(s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2, (s.a[2] + s.b[2]) / 2], born: performance.now(), cap: false });
+}
 
 function terSegs(mode) {
   // the v family carries its state across mode changes: the copied clay, the
@@ -885,9 +887,20 @@ function terSegs(mode) {
   ter.last = now;
   const out = [];
   if (mode === 'eng') {
-    // terminal state: the cage is complete — all 12 shell edges built and static,
-    // no note-on needed; the engram persists inside the finished frame
-    if (ter.cage) ter.cage.lines.forEach((ln) => out.push({ a: ln.a, b: ln.b, color: CV_ACCENT, alpha: 0.8 }));
+    // terminal state: the cage is complete — every external-plane bar present and
+    // still electric (crackle + flicker), holding the engram inside the frame
+    if (ter.cage) {
+      const cage = ter.cage;
+      const ts = now / 1000;
+      const amp = cage.h * 0.05;
+      cage.slots.forEach((sl, k) => {
+        const j = amp;
+        const A = [sl.a[0] + noise1(k * 3, ts * 9) * j, sl.a[1] + noise1(k * 3 + 41, ts * 9) * j, sl.a[2] + noise1(k * 3 + 82, ts * 9) * j];
+        const B = [sl.b[0] + noise1(k * 3 + 17, ts * 9) * j, sl.b[1] + noise1(k * 3 + 58, ts * 9) * j, sl.b[2] + noise1(k * 3 + 99, ts * 9) * j];
+        const flick = noise1(k * 13 + 7, ts * 13) * 0.5 + 0.5;
+        out.push({ a: A, b: B, color: CV_ACCENT, alpha: 0.85 * (0.45 + 0.55 * flick) });
+      });
+    }
     ter.eng.ord.forEach((s) => out.push({ a: s.a, b: s.b, alpha: 0.5 }));
     ter.eng.cha.forEach((s, i) => {
       const w = Math.sin(now * 0.003 + i * 1.7) * 9;
@@ -896,7 +909,7 @@ function terSegs(mode) {
     ter.eng.knot.forEach((s) => out.push({ a: s.a, b: s.b, width: 2, alpha: 1 }));
     return out;
   }
-  if (mode === 'base' && ter.copy) {
+  if (ter.copy && mode !== 'eng') {
     // the exact copy of iv-col-v's end state: piece bodies at full alpha, the
     // surviving fragments, the leaf→centre hand-off lines and the suggested-cube
     // runs — v's first frame IS that scene's last frame, and the cage builds out
@@ -908,28 +921,27 @@ function terSegs(mode) {
   } else {
     ter.segs.forEach((s) => out.push({ a: s.a, b: s.b, dash: s.dash, alpha: 0.22 }));
   }
-  // the cage (v's first step): shell-only cube frame, built line by line. The
-  // unbuilt edges draw nothing — the copied hand-off lines are their core
-  // connections; a note-on spends one, easing it onto its cube edge. Once an edge
-  // leaves the core for the cage it picks up the recycled xyz noise (the anim
-  // drift mechanism, 3-axis) so the frame shimmers; the highlight cascade moved
-  // to synaptic tagging
+  // the cage (v's first step): the orange lines keep moving out of the core onto
+  // the external-plane bar cage on an ambient timeline; once placed each bar is
+  // LASER/ELECTRIC — its endpoints crackle on a fast noise field and the bar
+  // flickers, on the cage's own clock, so it never sits as dead straight thin lines
   if (mode === 'base' && ter.cage) {
     const cage = ter.cage;
-    const tt = (now / 1000 - animT0) * animSpeed;
-    const wA = animMode !== 'off' ? animAmount * 20 : 0;
-    cage.lines.forEach((ln, k) => {
-      if (ln.tStart < 0) return; // unbuilt: the copy's hand-off lines stand in
-      const P = ln.core, C = cage.c;
-      const u = Math.min(1, (now - ln.tStart) / 600);
+    const ts = now / 1000; // the cage's own clock: electric shimmer, never static
+    const amp = cage.h * 0.05; // electric crackle, scaled to the cage
+    const EASE = 800, STAGGER = 120;
+    cage.slots.forEach((sl, k) => {
+      const born = cage.t0 + 300 + cage.order[k] * STAGGER; // lead-in keeps frame 0 a pure copy
+      if (now < born) return; // not yet emitted from the core
+      const u = Math.min(1, (now - born) / EASE);
       const e = u * u * (3 - 2 * u);
-      let A = [P[0] + (ln.a[0] - P[0]) * e, P[1] + (ln.a[1] - P[1]) * e, P[2] + (ln.a[2] - P[2]) * e];
-      let B = [C[0] + (ln.b[0] - C[0]) * e, C[1] + (ln.b[1] - C[1]) * e, C[2] + (ln.b[2] - C[2]) * e];
-      const alpha = u >= 1 ? 0.8 : 0.95;
-      if (wA > 0) {
-        A = [A[0] + noise1(k * 3, tt) * wA, A[1] + noise1(k * 3 + 41, tt) * wA, A[2] + noise1(k * 3 + 82, tt) * wA];
-        B = [B[0] + noise1(k * 3 + 17, tt) * wA, B[1] + noise1(k * 3 + 58, tt) * wA, B[2] + noise1(k * 3 + 99, tt) * wA];
-      }
+      let A = [cage.c[0] + (sl.a[0] - cage.c[0]) * e, cage.c[1] + (sl.a[1] - cage.c[1]) * e, cage.c[2] + (sl.a[2] - cage.c[2]) * e];
+      let B = [cage.c[0] + (sl.b[0] - cage.c[0]) * e, cage.c[1] + (sl.b[1] - cage.c[1]) * e, cage.c[2] + (sl.b[2] - cage.c[2]) * e];
+      const j = amp * (0.25 + 0.75 * e);
+      A = [A[0] + noise1(k * 3, ts * 9) * j, A[1] + noise1(k * 3 + 41, ts * 9) * j, A[2] + noise1(k * 3 + 82, ts * 9) * j];
+      B = [B[0] + noise1(k * 3 + 17, ts * 9) * j, B[1] + noise1(k * 3 + 58, ts * 9) * j, B[2] + noise1(k * 3 + 99, ts * 9) * j];
+      const flick = noise1(k * 13 + 7, ts * 13) * 0.5 + 0.5; // 0..1 crackle
+      const alpha = (u >= 1 ? 0.85 : 0.95) * (0.45 + 0.55 * flick);
       out.push({ a: A, b: B, color: CV_ACCENT, alpha });
     });
   }
@@ -955,27 +967,22 @@ function terSegs(mode) {
       out.push({ a: s.a, b: s.b, width: 2, alpha: fade });
     });
   });
-  if (!ter.casc.length && (mode === 'av' || mode === 'tag')) terCascade();
+  // the avalanche fires only on a note-on (v-av); the tagging highlight cascade
+  // keeps its ambient pulse
+  if (!ter.casc.length && mode === 'tag') terCascade();
   // synaptic tags: faint marks that decay unless captured
+  // synaptic tags: a note-on marks a new cross (shown on the note) and the later
+  // event captures the oldest; the crosses are 3-axis asterisks so they stay solid
+  // from any orbit angle instead of collapsing flat edge-on
   if (mode === 'tag') {
-    ter.acc += dt * terCtl.rate;
-    while (ter.acc > 0.7) {
-      ter.acc -= 0.7;
-      const s = ter.segs[(Math.random() * ter.segs.length) | 0];
-      ter.tags.push({ p: [(s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2, (s.a[2] + s.b[2]) / 2], born: now, cap: false });
-    }
     ter.tags = ter.tags.filter((t) => t.cap || now - t.born < 4000);
     ter.tags.forEach((t) => {
       if (t.cap) return;
       const fade = Math.max(0, 1 - (now - t.born) / 4000);
-      out.push({ a: [t.p[0] - 7, t.p[1] - 7, t.p[2]], b: [t.p[0] + 7, t.p[1] + 7, t.p[2]], dash: true, alpha: 0.8 * fade });
-      out.push({ a: [t.p[0] - 7, t.p[1] + 7, t.p[2]], b: [t.p[0] + 7, t.p[1] - 7, t.p[2]], dash: true, alpha: 0.8 * fade });
+      crossMark(out, t.p, 7, { dash: true, alpha: 0.8 * fade });
     });
   }
-  ter.caps.forEach((c) => {
-    out.push({ a: [c.p[0] - 5, c.p[1] - 5, c.p[2]], b: [c.p[0] + 5, c.p[1] + 5, c.p[2]], width: 2 });
-    out.push({ a: [c.p[0] - 5, c.p[1] + 5, c.p[2]], b: [c.p[0] + 5, c.p[1] - 5, c.p[2]], width: 2 });
-  });
+  ter.caps.forEach((c) => crossMark(out, c.p, 5, { width: 2 }));
   return out;
 }
 
@@ -1942,13 +1949,15 @@ function vectInit() {
   // clay: the deployed end grid — dep's lattice and its sleeper shape — placed
   // as the ghost lattice the colonisation runs on; the first frame is exactly
   // the deployment state's last frame. The grid slider is the documented rebuild
-  // operation and drops the clay when it changes the lattice.
-  const clay = true;
+  // operation and drops the clay when it changes the lattice. The lattice always
+  // comes from the (possibly restored) grid size, not dep's fixed 8×8×8, so a
+  // saved grid size is applied on reload exactly as the slider shows it
+  const n = vectCtl.grid;
   vect = {
     unit, budget: d.shape.length,
-    cells: d.cells.map((c) => ({ x: c.x, y: c.y, z: c.z })),
-    N: DEP_N, colonized: {}, colonizedSet: new Set(), cur: -1, tree: null, t: 0,
-    clayDep: clay, ghostShape: d.shape,
+    cells: gridLattice(n),
+    N: n, colonized: {}, colonizedSet: new Set(), cur: -1, tree: null, t: 0,
+    clayDep: true, ghostShape: d.shape,
   };
   vectReset();
 }
@@ -4192,23 +4201,23 @@ function onMidi(e) {
     vectHop(false);
     return;
   }
-  // termination: the first step is the cage — a note-on spends one core
-  // connection, easing the next unbuilt cube edge out of the core onto the frame;
-  // in the avalanche track note-ons fire a cascade; in the tagging scene they are
-  // the later event that captures a mark; the engram re-places its knot
+  // termination: the cage builds on its own ambient timeline (the orange lines
+  // keep moving out of the core onto the external-plane bar cage), so a note-on
+  // in the base has nothing to spend; in the avalanche track note-ons fire a
+  // cascade; in the tagging scene they are the later event that captures a mark;
+  // the engram re-places its knot
   if (movement === 'v-av') {
     if (hi !== 0x90 || vel === 0) return;
     terCascade();
     return;
   }
   if (movement === 'v') {
-    if (hi !== 0x90 || vel === 0) return;
-    terBuildCage();
     return;
   }
   if (movement === 'v-tag') {
     if (hi !== 0x90 || vel === 0) return;
-    terCapture();
+    terCapture(); // the later event stabilises the oldest mark…
+    terSpawnTag(); // …and this note marks a new cross
     return;
   }
   if (movement === 'v-eng') {
@@ -4824,7 +4833,7 @@ const CCMAP = {};
 // learn parameters are LOCAL: a scene control's binding belongs to that scene
 // (the same CC can mean different things in different scenes), while the global
 // controls keep one binding everywhere. Device config stays global either way.
-const GLOBAL_CC_KEYS = new Set(['prev', 'next', 'autoplay', 'movement', 'lw', 'ttlf', 'subf', 'logf']);
+const GLOBAL_CC_KEYS = new Set(['prev', 'next', 'autoplay', 'movement', 'lw', 'ttlf', 'subf', 'logf', 'm-edit']);
 const sceneCC = {}; // movement key -> { control id: cc }
 
 function ccGet(id) {
@@ -4859,6 +4868,7 @@ function syncChips() {
 function ccNorm(id) {
   const el = CCMAP[id].el;
   if (!el || !visible(el)) return null;
+  if (el.dataset.momentary != null) return null; // momentary: nothing to send back
   if (el.type === 'range') {
     const min = +el.min, max = +el.max;
     return Math.round(((+el.value - min) / ((max - min) || 1)) * 127);
@@ -4872,6 +4882,9 @@ function ccNorm(id) {
 function applyCC(id, cc) {
   const el = CCMAP[id] && CCMAP[id].el;
   if (!el) return;
+  // momentary buttons (collapse Z/Y/X, edit, …) press on ANY value: a
+  // toggle-style controller sending 0 or 127 fires them either way, like next/prev
+  if (el.dataset.momentary != null) { el.click(); return; }
   if (el.type === 'range') {
     const min = +el.min, max = +el.max;
     el.value = String(min + (cc / 127) * ((max - min) || 1));
@@ -4911,7 +4924,7 @@ function initCCChips() {
   // dock scene controls + the navigation cluster (prev / next / auto-play / scene
   // dropdown are learnable too — momentary buttons fire above 64, the dropdown
   // picks an option across 0-127)
-  const els = Array.from(document.querySelectorAll('#dock .scctl, #dock .cconly, #edge-nav .cluster button, #edge-nav .cluster select'));
+  const els = Array.from(document.querySelectorAll('#dock .scctl, #dock .cconly, #edge-nav .cluster button, #edge-nav .cluster select, #colgrp button, #edge-mode .cluster button:not(#btnlearn)'));
   els.forEach((el) => {
     const host = el.closest('label') || el;
     const chip = document.createElement('button');
@@ -6297,13 +6310,15 @@ let titleFade = 1, subFade = 1, titleCur = 0, subCur = 0, titleKey = '', stPrev 
 let glitchNext = 0, glitchUntil = 0;
 
 // ---- HUD log: the third globally-fadeable text layer ----
-// a right-column cyberdeck ticker of the data ON SCREEN: frame statistics from
-// the last drawn list plus per-scene viz state, diffed against the previous
-// push so only what changed is logged (2.5 s cadence + a snapshot on every scene
-// change); short event lines mark scene changes, seed regens, snapshot saves and
-// aggregated MIDI bursts. History lives across scene changes; only the fader
-// value persists. Tamzen has no middot / arrow glyph, so pairs join with ' | '
-// and scene changes read 'a -> b'.
+// a right-column cyberdeck ticker of the data ON SCREEN: a boot script streams in
+// on every scene entry (SCENE_SCRIPTS, staggered via logQueue), transitions
+// narrate their phases (logPhaseWatch), and a few beats draw ASCII art (the
+// length curve, tree / grid / cube / stack / pole). Underneath: frame statistics
+// from the last drawn list, diffed against the previous push so only what changed
+// is logged (2.5 s cadence + a snapshot on every scene change); short event lines
+// mark scene changes, seed regens, snapshot saves and aggregated MIDI bursts.
+// History lives across scene changes; only the fader value persists. Tamzen has
+// no middot / arrow glyph, so pairs join with ' | ' and scene changes read 'a -> b'.
 const LOG_CAP = 240;   // ring buffer cap
 const LOG_SHOW = 8;    // newest entries considered for the column
 const LOG_WRAP = 420;  // column wrap width
@@ -6361,21 +6376,73 @@ function frameStats() {
   ];
 }
 
-// hatch preset parameters: the generative config the i-family scenes draw with
-// (the drawn counts / angles are frame statistics now)
-function hatchParams(key) {
-  const o = HATCH_OPTS[key] || HATCH_INIT;
-  const rows = [['step', o.step]];
-  const flags = [];
-  if (o.ring) flags.push('ring' + o.ring);
-  if (o.alias) flags.push('alias');
-  if (o.clip) flags.push('clip');
-  rows.push(['flags', flags.length ? flags.join(' ') : 'none']);
-  return rows;
+// ---- the narrative layer: scene scripts, phase lines, ASCII art ----
+// the log reads like a model commenting on what it is building: every scene
+// streams a boot script on entry (staggered, built at flush time from live state),
+// transitions narrate their phase boundaries, and a few beats draw the figure as
+// ASCII art. Every number is read from the frame on screen at flush time, never
+// pre-baked; all builders guard because snapshot paths may lack engine state.
+const SPARK = '.:-=+*#%@';
+
+// one pass over the drawn frame: length mu/sd + the 5 frameStats buckets
+function lenStats() {
+  const list = rsDrawn;
+  if (!list || !list.length) return null;
+  let sum = 0, sum2 = 0;
+  const lb = [0, 0, 0, 0, 0]; // <16 / 16-32 / 32-64 / 64-128 / >128 px
+  list.forEach((s) => {
+    const len = Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1]);
+    sum += len; sum2 += len * len;
+    if (len < 16) lb[0]++; else if (len < 32) lb[1]++; else if (len < 64) lb[2]++; else if (len < 128) lb[3]++; else lb[4]++;
+  });
+  const n = list.length, mu = sum / n;
+  return { n, mu, sd: Math.sqrt(Math.max(0, sum2 / n - mu * mu)), lb };
 }
 
+// silhouette histogram: `rows` tall, one column per value — the gaussian of the figure
+function histArt(vals, rows) {
+  rows = rows || 4;
+  const mx = Math.max.apply(null, vals.concat([1]));
+  const out = [];
+  for (let r = rows; r >= 1; r--) out.push(vals.map((v) => ((v / mx) * rows >= r - 1e-9 ? '#' : ' ')).join(' '));
+  out.push(vals.map(() => '-').join(' ')); // baseline
+  return out;
+}
+
+const spark = (lb) => { const mx = Math.max.apply(null, lb.concat([1])); return lb.map((c) => SPARK[Math.min(SPARK.length - 1, Math.round((c / mx) * (SPARK.length - 1)))]).join(''); };
+const bar = (u, n) => { n = n || 10; const k = Math.max(0, Math.min(n, Math.round(u * n))); return '[' + '#'.repeat(k) + '-'.repeat(n - k) + ']'; };
+const ART = {
+  tree:  ['  \\  |  /', '   \\ | /', '    \\|/', '     |'],                // three primaries
+  grid:  [' # # # ', '# # # #', ' # # # ', '# # # #'],             // the deployment lattice
+  cube:  [' +------+', ' | +--+ |', ' | |  | |', ' | +--+ |', ' +------+'], // nested crate (cube / cage)
+  stack: (n) => Array(Math.max(1, Math.min(n, 4))).fill('  ######'), // folded layers
+  pole:  ['   .-.', '  ( o )', "   '-'"],
+};
+
+// shared builders: live reads used by several scripts
+const hatchN = () => (rsDrawn || prims || []).length;
+const liveT = () => liveTree || null;
+const lenCurve = () => {
+  const ls = lenStats();
+  if (!ls) return null;
+  return 'len curve (mu ' + ls.mu.toFixed(1) + ', sd ' + ls.sd.toFixed(1) + ')\n' + histArt(ls.lb).join('\n');
+};
+// the real angle histogram of the drawn frame (same fold as frameStats)
+const angBeat = () => {
+  const list = rsDrawn;
+  if (!list || !list.length) return null;
+  let a1 = 0, a2 = 0, a3 = 0;
+  list.forEach((s) => {
+    let ang = Math.atan2(s.b[1] - s.a[1], s.b[0] - s.a[0]);
+    ang = ((ang % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2);
+    if (ang > Math.PI / 4) ang = Math.PI / 2 - ang;
+    const deg = (ang * 180) / Math.PI;
+    if (deg < 15) a1++; else if (deg < 30) a2++; else a3++;
+  });
+  return 'angles: ' + a1 + ' @0-15°, ' + a2 + ' @15-30°, ' + a3 + ' @30-45°';
+};
 // the frontier size the colonisation would hop to (mirrors vectHop's neighbour scan)
-function vectFrontier() {
+const frontierN = () => {
   if (!vect || !vect.colonizedSet) return 0;
   const N = vect.N, mid = (N - 1) / 2;
   const fr = new Set();
@@ -6391,220 +6458,303 @@ function vectFrontier() {
     });
   });
   return fr.size;
-}
-
-const depMetrics = () => {
-  if (!dep) return [];
-  return [
-    ['cells', dep.cells.length],
-    ['rank', dep.hi >= 0 && dep.rank ? dep.rank[dep.hi] : '--'],
-    ['hi', dep.hi],
-    ['t', dep.t.toFixed(2)],
-    ['sleeper', dep.sleeperI],
-    ['spacing', Math.round(dep.spacing)],
-  ];
+};
+// the shared skeleton's topology (par/pi): identical in both embeddings, so the
+// depth / fork / branch counts of canonIII ARE the ii tree's
+const topo = () => {
+  const t = canonIII;
+  if (!t || !t.length) return { depth: 0, forks: 0, branches: 0 };
+  const kids = {};
+  let maxD = 0;
+  t.forEach((s) => {
+    if (s.par >= 0) (kids[s.par] = kids[s.par] || []).push(1);
+    let d = 0, p = s.par;
+    while (p >= 0) { d++; p = t[p].par; }
+    if (d > maxD) maxD = d;
+  });
+  const kk = Object.keys(kids);
+  return { depth: maxD, forks: kk.filter((k) => kids[k].length >= 2).length, branches: kk.length };
 };
 
-function vectMetrics(collapse) {
-  return () => {
-    if (!vect) return [];
-    const rows = [
-      ['col', vect.colonizedSet.size + '/' + vect.cells.length],
-      ['frontier', vectFrontier()],
-      ['cur', vect.cur],
-      ['forks', vectCtl.forks],
-      ['grid', vect.N],
-      ['orient', vectCtl.orient],
-    ];
-    if (collapse) rows.push(['fold', ['x', 'y', 'z'].map((a) => colSpread(a) + 1).join('x')]);
-    return rows;
-  };
-}
+// transition phase lines: one beat per phase boundary, with a progress bar.
+// Phase math mirrors the code: i-ii = morphItoII, ii-iii = syncTransUI,
+// iv-col-v = cvSegs. The length curve is re-pushed alongside wherever the
+// distribution actually evolves (grow / thin / reorganise).
+const PHASE_LINES = {
+  'i-ii': {
+    p1: () => 'phase 1/3 attract ' + bar(tParam / 0.5) + ' -- falling into the ringed centres',
+    pause: () => 'phase 2/3 settle -- zooming onto the living seed, not a frozen snapshot',
+    grow: () => {
+      const gs = Math.min(0.98, 0.5 + pauseT);
+      return 'phase 3/3 grow ' + bar((tParam - gs) / (1 - gs)) + ' -- one branch at a time, true 3D, '
+        + ((itoII && itoII.tree3) ? itoII.tree3.length : '--') + ' segs';
+    },
+  },
+  'ii-iii': {
+    f0: () => 'phase 0/2 hold ' + bar(tParam / M_P0) + ' -- the view you left, exactly',
+    f1: () => 'phase 1/2 fold ' + bar((tParam - M_P0) / (M_P1 - M_P0)) + ' -- snapping onto the orthogonal grid, one at a time',
+    f2: () => 'phase 2/2 hinge ' + bar((tParam - M_P1) / (1 - M_P1)) + ' -- skewPrimary about its base (rotY .4 -> rotX .24)',
+  },
+  'iv-col-v': {
+    cv0: () => {
+      const frac = cv && cv.totalSegs > 0 ? cv.brokenSegs / cv.totalSegs : 0;
+      return 'thinning ' + bar(frac / (cvCtl.gone || 1)) + ' -- every cut floats and fades (' + CV_FADE + 's)';
+    },
+    cv1: () => 'reorganise ' + bar((cv ? cv.t - cv.t1 : 0) / CV_REORG) + " -- pieces -> cube, ~2× an average piece's volume\n" + ART.cube.join('\n'),
+    cvdone: () => 'cube settled -- accent lines to the centre, handoff to v',
+  },
+};
 
-// per-scene metrics registry: [label, value] pairs read from live state at push
-// time. A scene missing here still gets the global rows above.
-const LOG_METRICS = {
-  'i': () => hatchParams('i'),
-  'i-expect': () => hatchParams('i-expect'),
-  'i-wrong': () => hatchParams('i-wrong'),
-  'i-ii': () => {
-    const rows = [];
-    const tgt = itoII && itoII.tree3 ? itoII.tree3.length : 0;
-    const gs = Math.min(0.98, 0.5 + pauseT);
-    let grown = 0;
-    if (tgt && tParam >= gs) {
-      const u = Math.min(1, (tParam - gs) / (1 - gs));
-      grown = Math.max(1, Math.floor(u * tgt));
-    }
-    rows.push(['grown', grown], ['target', tgt], ['t', tParam.toFixed(2)]);
-    rows.push(['yaw', growPose ? growPose.yaw.toFixed(2) : '--'], ['pitch', growPose ? growPose.pitch.toFixed(2) : '--']);
-    return rows;
-  },
-  'ii': () => {
-    const rows = [];
-    // the shared skeleton's topology (par/pi) is identical in both embeddings: the
-    // depth / fork / branch counts of canonIII ARE the ii tree's
-    const topo = canonIII;
-    if (topo && topo.length) {
-      const kids = {};
-      let maxD = 0;
-      topo.forEach((s) => {
-        if (s.par >= 0) (kids[s.par] = kids[s.par] || []).push(1);
-        let d = 0, p = s.par;
-        while (p >= 0) { d++; p = topo[p].par; }
-        if (d > maxD) maxD = d;
-      });
-      const kidKeys = Object.keys(kids);
-      rows.push(['depth', maxD], ['forks', kidKeys.filter((k) => kids[k].length >= 2).length], ['branches', kidKeys.length]);
-    }
-    if (liveTree) rows.push(['budget', liveTree.budget], ['alive', liveTree.alive], ['target', liveTree.target]);
-    rows.push(['palette', treeCtl.palette], ['dash', treeCtl.dash]);
-    return rows;
-  },
-  'ii-int': () => {
-    if (!liveTree) return [];
-    const t = liveTree;
-    const eaten = t.segs.reduce((n, s) => n + (s.die ? 1 : 0), 0);
-    const acc = t.segs.reduce((n, s) => n + (s.acc ? 1 : 0), 0);
-    return [
-      ['chews', t.chews.length],
-      ['eaten', eaten],
-      ['regrow', t.regrow ? t.regrow.joint + '+' + (t.regrow.ext || 0) : '--'],
-      ['accSegs', acc],
-      ['forks', treeForkCount(t)],
-      ['alive', t.alive], ['target', t.target],
-    ];
-  },
-  'ii-poly': () => {
-    if (!liveTree) return [];
-    const t = liveTree;
-    const sprouted = t.segs.reduce((n, s) => n + (s.poly != null && s.poly >= 0 && !s.die ? 1 : 0), 0);
-    const collapsed = t.segs.reduce((n, s) => n + (s.poly != null && s.poly >= 0 && s.die ? 1 : 0), 0);
-    return [
-      ['polyN', treeCtl.polyN],
-      ['held', t.poly ? 'yes' : 'no'],
-      ['sprouted', sprouted],
-      ['collapsed', collapsed],
-    ];
-  },
-  'ii-iii': () => [
-    ['phase', tParam < M_P0 ? 0 : tParam < M_P1 ? 1 : 2],
-    ['t', tParam.toFixed(2)],
-    ['foldLive', foldLive ? 1 : 0],
-    ['skew', morphSegs.some((s) => s.par < 0 && s.pi === 2) ? 1 : 0],
-    ['dashSegs', morphSegs.filter((s) => s.dash).length],
-    ['segs', morphSegs.length],
+// per-scene boot scripts: key -> () => [beat, ...]; beats are strings or builders
+// called at flush time (D3). Art beats are multi-line: caption + '\n' + drawing.
+const SCENE_SCRIPTS = {
+  i: () => [
+    'boot: pristine activation hatch',
+    () => 'lattice step ' + HATCH_OPTS.i.step + 'px -- ' + hatchN() + ' grains, no gaps',
+    () => 'seed ' + seed + ' -- same seed, same art',
+    'rotation: uniform -- nothing has run yet',
+    () => { const ls = lenStats(); return 'len ' + (ls ? spark(ls.lb) : '--'); },
   ],
-  'iii': () => {
-    const deg = (a) => Math.round((a * 180) / Math.PI);
-    return [
-      ['rot0', deg(rotAngles[0])], ['rot1', deg(rotAngles[1])], ['rot2', deg(rotAngles[2])],
-      ['voice', rotCtl.which],
-    ];
-  },
-  'iii-abl': () => {
-    if (!abl) return [];
-    return [
-      ['broken', abl.broken.filter(Boolean).length],
-      ['detached', abl.detached],
-      ['grafts', abl.graft.length],
-      ['slide', abl.slideCycle],
-      ['split', ablSplit],
-    ];
-  },
-  'iii-slp': () => {
-    if (!slp) return [];
-    return [
-      ['chunks', slp.chunkFirst ? slp.chunkFirst.filter((x) => x != null).length : '--'],
-      ['agent', slp.agentC],
-      ['fadeT', typeof slp.fadeT === 'number' ? slp.fadeT.toFixed(2) : '--'],
-      ['settled', slp.settled ? 1 : 0],
-    ];
-  },
-  'iii-iv': depMetrics,
-  'iv': depMetrics,
-  'iv-conf': vectMetrics(false),
-  'iv-col': vectMetrics(true),
-  'iv-col-v': () => {
-    if (!cv) return [];
-    const frags = cv.pieces.reduce((n, p) => n + p.frags.filter((f) => !f.gone).length, 0);
-    return [
-      ['phase', cv.done ? 'done' : cv.phase],
-      ['broken', logPct(cv.brokenSegs, cv.totalSegs)],
-      ['gone', logPct(cv.goneSegs, cv.totalSegs)],
-      ['pieces', cv.pieces.length],
-      ['frags', frags],
-      ['edge', cvCtl.edge.toFixed(2)],
-    ];
-  },
-  'v': () => {
-    if (!ter) return [];
-    const rows = [];
-    const cage = ter.cage;
-    if (cage) {
-      const built = cage.lines.filter((ln) => ln.tStart >= 0).length;
-      rows.push(['cage', cage.lines.length], ['built', built + '/' + cage.lines.length]);
-    }
-    rows.push(['casc', ter.casc.length], ['lit', ter.casc.reduce((n, c) => n + c.lit.size, 0)],
-      ['tags', ter.tags.length], ['caps', ter.caps.length]);
-    return rows;
-  },
-  'v-av': () => {
-    if (!ter) return [];
-    return [
-      ['casc', ter.casc.length],
-      ['front', ter.casc.reduce((n, c) => n + c.front.length, 0)],
-      ['lit', ter.casc.reduce((n, c) => n + c.lit.size, 0)],
-    ];
-  },
-  'v-tag': () => {
-    if (!ter) return [];
-    return [
-      ['tags', ter.tags.length],
-      ['captured', ter.caps.length],
-      ['lit', ter.casc.reduce((n, c) => n + c.lit.size, 0)],
-    ];
-  },
-  'v-eng': () => {
-    if (!ter || !ter.eng) return [];
-    return [['ord', ter.eng.ord.length], ['cha', ter.eng.cha.length], ['knot', ter.eng.knot.length]];
-  },
-  'vi': () => (ep && ep.mode === 'soup' ? LOG_METRICS['vi-soup']() : []),
-  'vi-soup': () => {
-    if (!ep) return [];
-    return [['copies', ep.copies.length], ['merge', depSmooth((performance.now() - ep.t0) / 20000).toFixed(2)]];
-  },
-  'vi-ckpt': () => {
-    if (!ep) return [];
-    return [['minis', ep.minis.length], ['blink', ep.blink ? ep.blink.k : '--']];
-  },
-  'vi-ign': () => (ep ? [['ign', ep.ign ? 1 : 0]] : []),
-  'vi-ent': () => [['step', HATCH_INIT.step]],
-  'vi-rep': () => [['step', HATCH_INIT.step]],
-  'vi-apo': () => (ep ? [['negated', ep.negSet ? ep.negSet.size : 0]] : []),
-  'vi-omega': () => (ep ? [['streams', ep.streams.length]] : []),
+  'i-expect': () => [
+    'boot: hypothesis entered before calibration',
+    'everything downstream is an untested assumption',
+    'rotation: gradual noise-field -- superpatterns surfacing',
+    () => angBeat() || 'angles: --',
+    () => lenCurve() || 'len curve: --',
+  ],
+  'i-wrong': () => [
+    'boot: inherited configuration -- not ours',
+    'resonant filter: ring ' + HATCH_WRONG.ring + ', clip +/-2.4, alias 30°',
+    () => hatchN() + ' grains aliased -- every stroke a misreading',
+    'a default designed for a different task',
+  ],
+  'i-ii': () => [
+    'transition: attract, settle, grow',
+    () => ((itoII && itoII.A) ? itoII.A.length : '--') + ' elements launched, '
+      + ((itoII && itoII.seeds) ? itoII.seeds.length : '--') + ' anomaly seeds, launch ' + launch,
+    () => 'settle radius ' + settle + ', gravity ' + gravity + ', orbit ' + orbit + ', chaos ' + chaos,
+  ],
+  ii: () => [
+    'boot: shared skeleton ii/iii -- one topology, two embeddings',
+    () => { const t = topo(); return '3 primaries, depth ' + t.depth + ', ' + t.forks + ' forks, ' + t.branches + ' joints'; },
+    'directions free: jittered, organic, no grid',
+    'balance guarantee: every primary >= ' + TREE_MIN_N + ' segs, within ' + TREE_DEPTH_GAP + ' of the deepest -- ok',
+    'the figure:\n' + ART.tree.join('\n'),
+    () => lenCurve() || 'len curve: --',
+  ],
+  'ii-int': () => [
+    'boot: live tree -- changes are played, never timed',
+    () => { const t = liveT(); return t ? (t.alive + '/' + t.target + ' alive, ' + treeForkCount(t) + ' forks, budget ' + t.budget) : '--'; },
+    'note-on: chew at a leaf, inward -- note-off: accent fades to ink',
+    'chews never pass the root, never cut the regrow branch',
+    () => { const t = liveT(); return 'floors: no primary below ' + (t && t.floorN != null ? t.floorN : TREE_MIN_N) + ' segs / depth ' + (t && t.floorD != null ? t.floorD : '--') + ' -- destruction stops at a tree, never a stub'; },
+    'leaf-first, no orphans, regrow tops back up',
+    'waiting for MIDI -- there is no auto trigger',
+  ],
+  'ii-poly': () => [
+    'boot: same tree + one mutation voice',
+    'note-on: sprout ' + treeCtl.polyN + '×' + treeCtl.mult + ' divergent branches on one joint',
+    'note-off: keep one, collapse the rest -- whole subtrees',
+    'failsafe: a held mutation self-releases after ' + POLY_MAX_HOLD + 's',
+    () => {
+      const t = liveT();
+      if (!t) return '--';
+      const sprouted = t.segs.reduce((n, s) => n + (s.poly != null && s.poly >= 0 && !s.die ? 1 : 0), 0);
+      const collapsed = t.segs.reduce((n, s) => n + (s.poly != null && s.poly >= 0 && s.die ? 1 : 0), 0);
+      return 'sprouted ' + sprouted + ', collapsed ' + collapsed + ', held ' + (t.poly ? 'yes' : 'no');
+    },
+  ],
+  'ii-iii': () => [
+    'transition: fold, hinge -- one skeleton, two embeddings',
+    () => morphSegs.length + ' segs, gap primary dashed, skew primary hinged',
+  ],
+  iii: () => [
+    'boot: the tree the fold produced',
+    'orthogonal 3D -- gap primary dashed, skew primary hinged',
+    () => { const d = (a) => Math.round((a * 180) / Math.PI); return 'held rotations: rot0 ' + d(rotAngles[0]) + '°, rot1 ' + d(rotAngles[1]) + '°, rot2 ' + d(rotAngles[2]) + '°'; },
+    'note-on swings a primary about the root -- ADSR ' + rotCtl.speed + '/' + rotCtl.attack + '/' + rotCtl.decay + '/' + rotCtl.sustain + '/' + rotCtl.release,
+    'the root stays fixed, the whole branch swings',
+    'the figure:\n' + ART.tree.join('\n'),
+  ],
+  'iii-abl': () => [
+    'boot: direct copy of the view you left',
+    'notes 1-2: break the solids -> one straight line at the top',
+    'notes 3+: split the gap into ' + ablSplit + ' parts by path length, graft one per note',
+    'parts keep the alignment -- the misalignment lives in the break',
+    () => (abl ? 'broken ' + abl.broken.filter(Boolean).length + '/2, detached ' + abl.detached + '/' + ablSplit + ', grafts ' + abl.graft.length : '--'),
+    'all parts migrated? further notes: slide -- random walks with backtracking, under ADSR',
+  ],
+  'iii-slp': () => [
+    'boot: full copy of the abl state -- frozen where it stood',
+    'colours fading to black over ' + SLP_FADE + 's -- dotted -> solid on settle',
+    () => 'the sleeper: part ' + (slp ? slp.agentC : '--') + ', cruise ' + SLP_SPEED + 'u/s -- still moving',
+    'note-on: new colour + direction -- a chaotic impression',
+    "at an anchor the two trees' roots join the fork -- it crosses both",
+    'grokking reversed: the pattern survives, dormant',
+  ],
+  'iii-iv': () => [
+    'transition: two beats -- deconstruct, then build',
+    'beat 1: everything but the sleeper fades out',
+    'beat 2: ' + DEP_N + '×' + DEP_N + '×' + DEP_N + ' = 512 copies fill the lattice, one by one, random',
+    'the sleeper is a cell: inner, nearest the middle -- the centre sits half a cell off it',
+    'the grid:\n' + ART.grid.join('\n'),
+    '~' + DEP_DUR + 's to settle -- then it is the iv end frame',
+  ],
+  iv: () => [
+    'boot: settled deployment -- the end frame',
+    () => (dep ? dep.cells.length + ' copies, spacing ' + Math.round(dep.spacing) + ', lattice ' + DEP_N + '^3' : '--'),
+    () => (dep ? 'hi ' + dep.hi + ', rank ' + (dep.hi >= 0 && dep.rank ? dep.rank[dep.hi] : '--') + ' -- note-on lights a random copy' : '--'),
+    'the hop is random, not sequential -- it can land far away',
+    'the grid:\n' + ART.grid.join('\n'),
+  ],
+  'iv-conf': () => [
+    'boot: ghost lattice around one confabulated tree',
+    'note-on: hop to the frontier -- any side, new seed every time, orthogonal',
+    () => (vect ? 'colonised ' + vect.colonizedSet.size + '/' + vect.cells.length + ', frontier ' + frontierN() + ', cur ' + vect.cur : '--'),
+    'drawn segment by segment over ' + vectCtl.build + 's -- the ghost fade waits for it',
+    'it reports on its own state -- wrong, confidently and fluently',
+  ],
+  'iv-col': () => [
+    'boot: the grid folds -- it never empties',
+    'collapse z/y: top layer down per press -- collapse x: everything onto one layer',
+    'nodes stack on top of each other -- nothing is removed',
+    () => (vect ? 'fold now ' + ['x', 'y', 'z'].map((a) => colSpread(a) + 1).join('x') + ', colonised ' + vect.colonizedSet.size + '/' + vect.cells.length : '--'),
+    () => 'folded:\n' + ART.stack(vect ? colSpread('y') + 1 : 1).join('\n'),
+    'the tail of the distribution vanishes first',
+  ],
+  'iv-col-v': () => [
+    'transition: thinning, reorganise',
+    () => 'phase 0: note-ons cut bridges -- gone ' + logPct(cv ? cv.brokenSegs : 0, cv ? cv.totalSegs : 0) + ', stops at ' + Math.round(cvCtl.gone * 100) + '%',
+    'no time failsafe -- phase 0 waits for the triggers',
+  ],
+  v: () => [
+    'boot: the copy that survived -- not a rebuilt tree',
+    () => (ter && ter.cage ? 'cage: ' + ter.cage.slots.length + ' external-plane bars emitted from the core' : '--'),
+    'orange lines keep moving out of the core onto the bar cage -- glitchy as it builds',
+    () => {
+      if (!ter) return '--';
+      const cage = ter.cage;
+      const now = performance.now();
+      const emitted = cage ? cage.slots.filter((sl, k) => now >= cage.t0 + cage.order[k] * 120).length : 0;
+      return ter.segs.length + ' segs, clay ' + (ter.clay || 'aligned fallback') + ', bars emitted ' + emitted + '/' + (cage ? cage.slots.length : 0);
+    },
+    'the cage:\n' + ART.cube.join('\n'),
+  ],
+  'v-av': () => [
+    "boot: cascades over the tree's connectivity",
+    'scale-free: no characteristic size (15% drop per step)',
+    () => (ter ? 'note-on: fire one -- casc ' + ter.casc.length + ', lit ' + ter.casc.reduce((n, c) => n + c.lit.size, 0) : '--'),
+    'not a failure -- a normal mode, observed at the moment it stops mattering',
+  ],
+  'v-tag': () => [
+    'boot: faint marks spawn on the tree -- decay in 4s',
+    'note-on: capture the mark closest to decaying',
+    () => (ter ? 'tags ' + ter.tags.length + ' live, captured ' + ter.caps.length + ' -- caps stabilize' : '--'),
+    'the last attempt to hold onto anything -- it depends on an event that may never come',
+  ],
+  'v-eng': () => [
+    'boot: ordered lattice | chaotic half -- boundary at x=-20',
+    () => (ter && ter.eng ? 'ord ' + ter.eng.ord.length + ', cha ' + ter.eng.cha.length + ', knot ' + ter.eng.knot.length + ' segs' : '--'),
+    'the knot: a 140-step random walk at the boundary',
+    'it survives precisely because the system holding it no longer does',
+  ],
+  vi: () => [
+    'boot: an era, not a stage',
+    viCtl.copies + ' copies blend over 20s until none is identifiable',
+  ],
+  'vi-soup': () => [
+    () => 'boot: ' + viCtl.copies + ' independently trained copies',
+    'blend over 20s -- offsets and phases collapse together',
+    () => 'merge ' + (ep ? depSmooth((performance.now() - ep.t0) / 20000).toFixed(2) : '--') + ' -- note-on re-spreads them',
+    'heaven as dissolution of the self into an average',
+  ],
+  'vi-ckpt': () => [
+    () => 'boot: ' + (ep ? ep.minis.length : '--') + ' frozen miniatures -- an archive',
+    'static -- holding its state perfectly',
+    'note-on: blink one, once (600ms)',
+    'waiting for an inference that will never be requested',
+  ],
+  'vi-ign': () => [
+    'boot: local flicker -- every segment its own phase',
+    'note-on: broadcast -- one global phase',
+    () => 'ign ' + (ep && ep.ign ? 1 : 0) + ' -- after this, nothing is local again',
+  ],
+  'vi-ent': () => [
+    'boot: uniform hatch -- no preference left to have',
+    hatchN() + ' grains, step ' + HATCH_INIT.step + ' -- zero information',
+    'perfect equilibrium -- nothing left to be wrong about',
+  ],
+  'vi-apo': () => [
+    'boot: the figure negated stroke by stroke',
+    () => 'negated ' + (ep && ep.negSet ? ep.negSet.size : 0) + '/' + (ep && ep.order ? ep.order.length : '--') + ' -- note-on negates a batch early',
+    'until only the hypothesis motif at the root remains',
+    'not this, not that, not even "not this" -- abliteration, applied to everything',
+  ],
+  'vi-omega': () => [
+    'boot: streams spiral into one pole',
+    () => (ep ? ep.streams.length : '--') + ' inbound -- note-on: burst of 3',
+    () => 'arrived complexity accumulates as a dense knot (' + (ep ? ep.caps.length : '--') + ' pts)',
+    'the pole:\n' + ART.pole.join('\n'),
+    'without coercing them',
+  ],
+  'vi-rep': () => [
+    'boot: the first track, unchanged',
+    () => 'pristine hatch again, seed ' + seed,
+    'the hypothesis is entered again, untested',
+    'in a system that no longer has the vocabulary to fail',
+  ],
 };
 
-// status rows: the data on screen first — the frame statistics of the last drawn
-// list — then the transition state and the scene's registry rows, all as k=v
-// pairs. Fine-grained keys let the status diff pinpoint what moved.
+// pending narrative beats: { at: ms, build }. Staggered -- the first beat lands
+// +250 ms after scene entry, then one every LOG_BEAT_MS, so a script plays over
+// ~2 s instead of flooding the column at once. Cleared on every scene change:
+// only the newest scene's script plays. Queue uses Date.now(); the ticker below
+// uses millis() -- never mix the two in one comparison.
+let logQueue = [];
+let logPhaseKey = ''; // 'scene:phase' last announced
+const LOG_BEAT_MS = 320;
+
+function logSceneEnter(toKey) {
+  logQueue = [];
+  logPhaseKey = '';
+  const script = SCENE_SCRIPTS[toKey];
+  if (!script) return;
+  const t = Date.now();
+  script().forEach((b, i) => logQueue.push({ at: t + 250 + i * LOG_BEAT_MS, build: b }));
+}
+
+// one line per transition phase boundary (i-ii / ii-iii / iv-col-v); the length
+// curve is re-pushed with it wherever the distribution animates with the geometry
+function logPhaseWatch() {
+  let key = '';
+  if (movement === 'i-ii' && itoII) {
+    const p1 = 0.5, gs = Math.min(0.98, p1 + pauseT);
+    key = tParam < p1 ? 'p1' : tParam < gs ? 'pause' : 'grow';
+  } else if (movement === 'ii-iii') {
+    key = 'f' + (tParam < M_P0 ? 0 : tParam < M_P1 ? 1 : 2);
+  } else if (movement === 'iv-col-v' && cv) {
+    key = 'cv' + (cv.done ? 'done' : cv.phase);
+  }
+  if (!key) { logPhaseKey = ''; return; }
+  const full = movement + ':' + key;
+  if (full === logPhaseKey) return;
+  logPhaseKey = full;
+  const line = PHASE_LINES[movement] && PHASE_LINES[movement][key];
+  if (line) logPush('event', typeof line === 'function' ? line() : line);
+  if (movement === 'i-ii' || movement === 'iv-col-v') {
+    const curve = lenCurve();
+    if (curve) logPush('event', curve);
+  }
+}
+
+// status rows: identity (scene / movement / seed) + the frame statistics of the
+// last drawn list, as k=v pairs. The standing data flow under the narrative: what
+// is on screen, diffed so an idle scene stays silent. Transitions are narrated by
+// the phase watcher instead of standing t/phase rows.
 function logRows() {
   const rows = [['scene', movement], ['mv', SCENE_MV[movement] || movement], ['seed', seed]];
   rows.push(...frameStats());
-  if (seqActive || journeyActive || trackAnim || tweenActive) {
-    rows.push(['t', tParam.toFixed(2)]);
-    const m = MOVEMENTS[movement];
-    if (m && m.morph === 'i-ii') {
-      const p1 = 0.5, gs = Math.min(0.98, p1 + pauseT);
-      rows.push(['phase', tParam < p1 ? 'p1' : tParam < gs ? 'pause' : 'grow']);
-    } else if (m && m.morph === 'iii') {
-      rows.push(['phase', tParam < M_P0 ? 0 : tParam < M_P1 ? 1 : 2]);
-    }
-  }
-  const met = LOG_METRICS[movement];
-  if (met) { try { rows.push(...met()); } catch (e) { rows.push(['metrics', 'err']); } }
-  // a key repeated by the transition rows and a scene row (t / phase during a
-  // morph) keeps its first occurrence
+  // a key repeated by two rows keeps its first occurrence (harmless dedupe)
   const seen = new Set();
   return rows.filter(([k]) => (seen.has(k) ? false : (seen.add(k), true)));
 }
@@ -6640,12 +6790,20 @@ function drawLog() {
     logPush('event', midiAgg.n + (midiAgg.n === 1 ? ' midinote in ' : ' midinotes in ') + secs + 's');
     midiAgg = null;
   }
+  // narrative beats: flush whichever are due (Date.now() -- the ticker below uses
+  // millis(); never mix the two in one comparison)
+  while (logQueue.length && logQueue[0].at <= dNow) {
+    const b = logQueue.shift().build;
+    logPush('event', typeof b === 'function' ? b() : b);
+  }
   if (logScene === null) logScene = movement; // first frame: no boot event line
   else if (movement !== logScene) {
     logPush('event', logScene + ' -> ' + movement);
     logStatusPush();
     logScene = movement;
+    logSceneEnter(movement); // the new scene's script replaces any pending one
   }
+  logPhaseWatch();
   const nowMs = millis();
   if (nowMs - logTickNext >= 2500) { logTickNext = nowMs; logStatusPush(); }
   const now = nowMs / 1000;
@@ -6660,14 +6818,21 @@ function drawLog() {
   ctx.save();
   ctx.font = '16px Tamzen';
   ctx.textBaseline = 'top';
-  // wrap every entry first: the column height decides the bottom-up start
+  // wrap every entry first: the column height decides the bottom-up start. An
+  // entry whose text contains a newline is art: its first line is the caption
+  // (wrapped / right-aligned like text), the remaining lines are the drawing,
+  // left-aligned at the column's left edge and unwrapped so it keeps its geometry.
   const entries = show.map((ln) => {
     const tag = '[' + ln.scene + '] ';
-    const body = (ln.kind === 'status' ? '# ' : '> ') + ln.text;
-    return { ln, tag, wrapped: titleWrap(ctx, tag + body, LOG_WRAP) };
+    const nl = ln.text.indexOf('\n');
+    const art = nl >= 0;
+    const cap = art ? ln.text.slice(0, nl) : ln.text;
+    const draw = art ? ln.text.slice(nl + 1).split('\n') : [];
+    const body = (ln.kind === 'status' ? '# ' : '> ') + cap;
+    return { ln, tag, art, draw, wrapped: titleWrap(ctx, tag + body, LOG_WRAP) };
   });
   let totalH = 0;
-  entries.forEach((en) => { totalH += en.wrapped.length * LOG_LINE + 4; });
+  entries.forEach((en) => { totalH += (en.wrapped.length + en.draw.length) * LOG_LINE + 4; });
   totalH -= 4;
   let y = H - 40 - totalH;
   const n = entries.length;
@@ -6693,7 +6858,15 @@ function drawLog() {
         ctx.fillText(wl, W - LOG_MARG, ly);
       }
     });
-    y += en.wrapped.length * LOG_LINE + 4;
+    y += en.wrapped.length * LOG_LINE;
+    if (en.art) {
+      ctx.textAlign = 'left';
+      ctx.globalAlpha = a;
+      ctx.fillStyle = artInk;
+      en.draw.forEach((dl, di) => ctx.fillText(dl, W - LOG_MARG - LOG_WRAP, y + di * LOG_LINE));
+      y += en.draw.length * LOG_LINE;
+    }
+    y += 4;
   });
   ctx.restore();
 }
