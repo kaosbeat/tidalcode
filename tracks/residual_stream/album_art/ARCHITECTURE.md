@@ -225,7 +225,7 @@ identical formula and seed, so the static figure and the live sketch match.
   peaks), and the line-length distribution (`lenMu` / `lenSd` / `lenMax` — the
   gaussian's parameters — plus the `len<16` … `len>128` threshold buckets) — followed
   by the scene's `LOG_METRICS` rows (live-tree chews / eaten / regrow, deployment
-  ranks, colonisation frontier, cage tethers, epoch streams, …), joined as `k=v` pairs
+   ranks, colonisation frontier, cage built edges, epoch streams, …), joined as `k=v` pairs
   with ` | ` (Tamzen carries no middot glyph). Event lines stay short and distinct:
   scene changes, `snapSave`, and `regen` (the seed, marked `(guaranteed)` when the
   balance guarantee resampled it); MIDI notes aggregate instead of logging per note —
@@ -690,23 +690,29 @@ contracted extent iv→v→vi.
   pile.
 - **v · termination** — provisional scene, one engine (`terSegs`) over the copied
    iv-col-v end state (the cube pieces) as residual structure. The **base is the
-   cage**: the accent energy connections organise on entry out of their radial core
-   connections onto a straight wireframe grid subdividing the cube (`terCage`:
-   3 axes × (n+1)² lattice lines, cube edges included), guarding the tree parts;
-   every line stays tethered to the core until a note-on frees it
-   (`terSelfPreserve`, self-preservation — the lines leave the collapsing core and
-   join the cage). The highlight cascade (lighting parts of the orthogonal
-   structure) moved out of the base into **synaptic tagging**; avalanches (the
-   `v-av` track; scale-free cascades growing over the tree's adjacency graph,
-   children dropped at random so cascade sizes vary with no characteristic size),
-   synaptic tagging (faint marks decay unless a note-on captures them; captured
-   marks persist as solid crosses; the highlight cascade pulses here), and the
-   criticality engram (ordered lattice half / jittered chaotic half with a dense
-   knot at the boundary) complete the movement. `#vgrp` carries the cascade rate
-   (`v.rate`); note-ons free a cage line (base) / fire cascades (`v-av`) / capture
-   tags (`v-tag`) / re-place the knot (`v-eng`) per mode. The thinning's gone-share
-   gate counts **broken** segments at break time (`cv.brokenSegs`), not faded
-   fragments, so the threshold stops destruction in real time.
+   cage**: a **shell-only cube frame** — 12 edges, no internal lattice — built
+   **line by line on note-ons** (`terCage` + `terBuildCage`). Every edge starts as a
+   radial core connection (the iv-col-v handoff: a clay midpoint → the centre); a
+   note-on spends one connection (in a seeded shuffle order), easing the orange line
+   out of the core onto its cube edge over ~0.6 s, so the frame assembles one note at
+   a time around the tree parts. A settled edge carries the **recycled xyz noise** —
+   the anim drift mechanism (`noise1` + the global `animSpeed` / `animAmount`, on all
+   three axes) applied inside `terSegs`, because the cage lives in world space and
+   the 2D ambient pass is off for the v family; it is gated on `animMode !== 'off'`
+   and scaled by `animAmount`, so the motion select and the amount/speed sliders
+   drive it. The highlight cascade (lighting parts of the orthogonal structure) moved
+   out of the base into **synaptic tagging**; avalanches (the `v-av` track;
+   scale-free cascades growing over the tree's adjacency graph, children dropped at
+   random so cascade sizes vary with no characteristic size), synaptic tagging (faint
+   marks decay unless a note-on captures them; captured marks persist as solid
+   crosses; the highlight cascade pulses here), and the criticality engram (the
+   **complete static cage** — all 12 edges built — holding an ordered lattice half /
+   jittered chaotic half with a dense knot at the boundary) complete the movement.
+   `#vgrp` carries the cascade rate (`v.rate`); note-ons spend a cage connection
+   (base) / fire cascades (`v-av`) / capture tags (`v-tag`) / re-place the knot
+   (`v-eng`) per mode. The thinning's gone-share gate counts **broken** segments at
+   break time (`cv.brokenSegs`), not faded fragments, so the threshold stops
+   destruction in real time.
 - **vi · epoch** — provisional scenes, one `epSegs` engine per track: model soup (the
   base; overlapping copies blend over ~20 s, `#vig` copies slider = `vi.copies`, a
   note-on re-spreads), orphaned checkpoint (static archive grid of frozen miniatures;

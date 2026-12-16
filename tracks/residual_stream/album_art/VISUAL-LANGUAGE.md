@@ -479,17 +479,22 @@ vocabulary to fail.
 - **graphic:** termination continues the **copy of iv-col-v's end state** — the
   reorganised cube pieces the thinning left behind, placed intact as the residual
   structure (faint); what persists is what survived, not a rebuilt tree. The first
-  step is the **cage**: the yellow/orange energy connections to the core organise
-  themselves on entry into a straight wireframe grid subdividing the cube, around
-  the tree parts; every line stays tethered to the core until a note-on moves it
-  away into the cage — *self-preservation*. The scene's state (cage tethers,
-  running cascades, marks, captured knots) carries over into every track as-is.
+  step is the **cage**: a **shell-only cube frame** — 12 edges, no internal lattice —
+  built **line by line on note-ons**. Each note-on spends one radial core connection
+  (the iv-col-v handoff: a clay midpoint → the centre), easing that orange line out
+  of the core onto its cube edge, so the frame assembles one note at a time around
+  the tree parts; the unbuilt edges wait as their core connections, and a settled
+  edge carries the recycled **xyz noise** (the anim drift mechanism, 3-axis) so the
+  finished frame shimmers instead of sitting dead straight. The scene's state (built
+  cage edges, running cascades, marks, captured knots) carries over into every track
+  as-is.
 - **tracks:** *neuronal avalanche* — cascades propagate over the tree's connectivity
   in scale-free bursts: branch truncation makes the sizes vary with no characteristic
   size; a note-on fires one. *synaptic tagging* — faint marks spawn on the tree and
   decay unless a later event captures them; a note-on is that event, and captured
   marks stabilize and stay; the highlight animation that used to run in the base
   (lighting parts of the orthogonal structure) pulses here. *criticality engram* —
+  the **complete cage** (all 12 edges built, static) with the engram held inside it:
   an ordered lattice half of the field and a jittered chaotic half, with a dense knot
   at their boundary: the trace survives precisely because the system holding it no
   longer does.
