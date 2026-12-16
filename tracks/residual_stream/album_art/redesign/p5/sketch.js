@@ -746,7 +746,7 @@ function terInit(mode) {
   // adjacency: the documented operation that makes the intact copy runnable.
   // The aligned tree is only the fallback for a direct entry with no predecessor.
   let segs = null, clay = null, endMap = null;
-  const pieces = cvClayPieces();
+  let pieces = cvClayPieces();
   if (pieces) {
     segs = [];
     endMap = new Map();
@@ -766,7 +766,10 @@ function terInit(mode) {
     });
     clay = 'iv-col-v';
   }
-  if (!segs) segs = treeIIIWorld(seed);
+  // an over-thinned pile leaves nothing to copy: the degenerate as-is copy falls
+  // back to the aligned tree so termination always has residual structure
+  if (pieces && !segs.length) { pieces = null; clay = null; }
+  if (!segs || !segs.length) segs = treeIIIWorld(seed);
   const kids = [];
   if (clay) {
     endMap.forEach((list) => {
@@ -778,7 +781,51 @@ function terInit(mode) {
   } else {
     segs.forEach((s, i) => { if (s.par != null && s.par >= 0) (kids[s.par] = kids[s.par] || []).push(i); });
   }
-  ter = { mode, seed, segs, kids, casc: [], tags: [], caps: [], eng: terEng(), last: performance.now(), acc: 0, clay };
+  ter = { mode, seed, segs, kids, casc: [], tags: [], caps: [], eng: terEng(), last: performance.now(), acc: 0, clay, cage: terCage(segs, clay) };
+}
+
+// the cage: the cube the pieces reorganised into, subdivided into a straight
+// wireframe grid (n×n×n cells: 3 axes × (n+1)² lines, cube edges included). Every
+// line organises on entry out of its radial core connection (leaf → centre, the
+// iv-col-v handoff) onto its lattice position, and stays tethered to the core
+// until a note-on frees it — self-preservation: the lines leave the collapsing
+// core and join the cage that guards the tree parts
+function terCage(segs, clay) {
+  if (!clay || !segs.length) return null;
+  let mn = [1e9, 1e9, 1e9], mx = [-1e9, -1e9, -1e9];
+  segs.forEach((s) => { [s.a, s.b].forEach((p) => { for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], p[k]); mx[k] = Math.max(mx[k], p[k]); } }); });
+  const c = [(mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2, (mn[2] + mx[2]) / 2];
+  const h = (Math.max(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]) / 2) * 1.15;
+  const n = 3;
+  const lines = [];
+  for (let ax = 0; ax < 3; ax++) {
+    const u = (ax + 1) % 3, v = (ax + 2) % 3;
+    for (let i = 0; i <= n; i++) for (let j = 0; j <= n; j++) {
+      const a = [0, 0, 0], b = [0, 0, 0];
+      a[ax] = c[ax] - h; b[ax] = c[ax] + h;
+      a[u] = b[u] = c[u] - h + (2 * h * i) / n;
+      a[v] = b[v] = c[v] - h + (2 * h * j) / n;
+      lines.push({ a, b, tether: 1, rel: -1 });
+    }
+  }
+  // the radial core connections the lines organise out of: sampled segment
+  // midpoints → centre, distributed over the whole clay
+  const core = [];
+  const step = Math.max(1, Math.floor(segs.length / 48));
+  for (let i = 0; i < segs.length && core.length < 48; i += step) {
+    const s = segs[i];
+    core.push([(s.a[0] + s.b[0]) / 2, (s.a[1] + s.b[1]) / 2, (s.a[2] + s.b[2]) / 2]);
+  }
+  if (!core.length) core.push(c);
+  return { c, h, lines, core, t0: performance.now() };
+}
+// self-preservation: one note-on moves one tethered cage line away from the core
+function terSelfPreserve() {
+  if (!ter || !ter.cage) return;
+  const tied = ter.cage.lines.filter((ln) => ln.tether > 0 && ln.rel < 0);
+  if (!tied.length) return;
+  const ln = tied[(Math.random() * tied.length) | 0];
+  ln.rel = performance.now();
 }
 
 // one avalanche: a connected front grows step by step; children are dropped at
@@ -815,6 +862,29 @@ function terSegs(mode) {
     return out;
   }
   ter.segs.forEach((s) => out.push({ a: s.a, b: s.b, dash: s.dash, alpha: 0.22 }));
+  // the cage (v's first step): the accent lines organise out of their radial core
+  // connections onto the cube's subdivided wireframe — straight, centred, guarding
+  // the tree parts — and stay tethered to the core until a note-on frees them
+  // (self-preservation); the highlight cascade moved to synaptic tagging
+  if (mode === 'base' && ter.cage) {
+    const u = Math.min(1, (now - ter.cage.t0) / 1600);
+    const e = u * u * (3 - 2 * u);
+    ter.cage.lines.forEach((ln, k) => {
+      const src = ter.cage.core[k % ter.cage.core.length];
+      out.push({
+        a: [src[0] + (ln.a[0] - src[0]) * e, src[1] + (ln.a[1] - src[1]) * e, src[2] + (ln.a[2] - src[2]) * e],
+        b: [src[0] + (ln.b[0] - src[0]) * e, src[1] + (ln.b[1] - src[1]) * e, src[2] + (ln.b[2] - src[2]) * e],
+        color: CV_ACCENT, alpha: 0.9,
+      });
+      if (ln.rel >= 0) ln.tether = Math.max(0, 1 - (now - ln.rel) / 500);
+      if (ln.tether > 0.01) {
+        out.push({
+          a: [(ln.a[0] + ln.b[0]) / 2, (ln.a[1] + ln.b[1]) / 2, (ln.a[2] + ln.b[2]) / 2],
+          b: ter.cage.c, color: CV_ACCENT, alpha: 0.35 * ln.tether,
+        });
+      }
+    });
+  }
   // avalanches
   const stepMs = 90 / terCtl.rate;
   ter.casc.forEach((c) => {
@@ -837,7 +907,7 @@ function terSegs(mode) {
       out.push({ a: s.a, b: s.b, width: 2, alpha: fade });
     });
   });
-  if (!ter.casc.length && mode !== 'tag') terCascade();
+  if (!ter.casc.length && (mode === 'av' || mode === 'tag')) terCascade();
   // synaptic tags: faint marks that decay unless captured
   if (mode === 'tag') {
     ter.acc += dt * terCtl.rate;
@@ -1299,7 +1369,12 @@ function ablDetach(c) {
 // where it reached
 function startSlide(c) { abl.sStarted[c] = true; abl.sOn[c] = true; abl.sAge[c] = 0; abl.sVel[c] = 0; }
 function releaseSlide(c) { abl.sOn[c] = false; abl.sV0[c] = abl.sVel[c]; abl.sRel[c] = 0; }
-const ablColor = (i) => (PALETTES[ablPalette] || PALETTES.spectrum)[i % 4];
+const ablColor = (i) => {
+  // the 'black' palette means "ink, no colour": it resolves to the theme's ink so
+  // the strokes stay visible on dark grounds instead of literal black-on-black
+  const pal = ablPalette === 'black' ? null : (PALETTES[ablPalette] || PALETTES.spectrum);
+  return pal ? pal[i % 4] : artInk;
+};
 
 // the abl scene's world segs: base tree with broken primaries at the top line and
 // detached chunks grafted onto the solid branches
@@ -1491,7 +1566,7 @@ function slpSegs() {
       }
       const detached = c >= 0 && c < s.detached;
       const root = detached ? s.frozen[c] : home;
-      const col = s.settled ? '#000' : hexLerpBlack(s.colors[c] || '#000', e);
+      const col = s.settled ? artInk : blendHex(s.colors[c] || artInk, artInk, e);
       return {
         a: [root[0] + g.a[0] - home[0], root[1] + g.a[1] - home[1], root[2] + g.a[2] - home[2]],
         b: [root[0] + g.b[0] - home[0], root[1] + g.b[1] - home[1], root[2] + g.b[2] - home[2]],
@@ -1549,7 +1624,7 @@ function depInit() {
   order.unshift(sleeperI);
   const rank = new Array(cells.length);
   order.forEach((ci, k) => { rank[ci] = k; });
-  dep = { shape, root, origin, spacing, r, color: s.agentColor, t: 0, hi: -1, hiColor: '#000', cells, rank, sleeperI };
+  dep = { shape, root, origin, spacing, r, color: s.agentColor, t: 0, hi: -1, hiColor: artInk, cells, rank, sleeperI };
 }
 
 // an n×n×n lattice of cell offsets around the origin (the deployment grid, and the
@@ -1594,7 +1669,7 @@ function depSegs() {
     const ox = d.origin[0] + cell.x * d.spacing;
     const oy = d.origin[1] + cell.y * d.spacing;
     const oz = d.origin[2] + cell.z * d.spacing;
-    const col = ci === d.hi ? d.hiColor : sleeper ? d.color : '#000';
+    const col = ci === d.hi ? d.hiColor : sleeper ? d.color : artInk;
     d.shape.forEach((sg) => {
       out.push({ a: [ox + sg.a[0], oy + sg.a[1], oz + sg.a[2]], b: [ox + sg.b[0], oy + sg.b[1], oz + sg.b[2]], dash: true, color: col, alpha: ap, par: -1, pi: 1 });
     });
@@ -1648,6 +1723,7 @@ function snapSave(key) {
   snapshots[key] = JSON.parse(JSON.stringify(st));
   persist();
   rslog('snapshot saved', key);
+  logPush('event', 'snap ' + key + ' saved');
   return true;
 }
 
@@ -2032,7 +2108,7 @@ function cvInit(sd) {
   }
   cv = {
     pieces, phase: 0, t: 0, t1: 0, done: false, linesT: 0,
-    totalSegs: pieces.reduce((n, p) => n + p.local.length, 0), goneSegs: 0,
+    totalSegs: pieces.reduce((n, p) => n + p.local.length, 0), goneSegs: 0, brokenSegs: 0,
     rng: mulberry32((seed ^ 0xc01a55) >>> 0), lastAuto: 0,
   };
   cvFresh = false;
@@ -2050,6 +2126,9 @@ function cvBreakOne() {
   if (!cand.length) return false;
   const p = cand[(cv.rng() * cand.length) | 0];
   const send = (segs) => {
+    // the broken share counts at break time, not after the frag fade: the
+    // threshold gate must stop destruction in real time, not 2 s late
+    cv.brokenSegs += segs.length;
     const r = cv.rng();
     const d = [r * 2 - 1, r * 2 - 1, r * 2 - 1];
     const l = Math.hypot(d[0], d[1], d[2]) || 1;
@@ -2181,7 +2260,7 @@ function cvUpdate(dt) {
     // with no trigger device connected the thinning trickles on its own, slowly;
     // with one, every part leaves on a note-on
     if (!midiPort && cv.t - cv.lastAuto > 2.5) { cv.lastAuto = cv.t; cvBreakOne(); }
-    const frac = cv.totalSegs ? cv.goneSegs / cv.totalSegs : 0;
+    const frac = cv.totalSegs ? cv.brokenSegs / cv.totalSegs : 0;
     const out = document.getElementById('cvout');
     if (out) out.textContent = 'gone ' + Math.round(frac * 100) + '% / ' + Math.round(cvCtl.gone * 100) + '%';
     // phase 0 waits for the triggers until the gone-share of ALL geometry is
@@ -2275,7 +2354,7 @@ function vectSegs() {
     if (ap <= 0.001) return;
     const p = vectCellPos(ci);
     d.shape.forEach((sg) => {
-      out.push({ a: [p[0] + sg.a[0], p[1] + sg.a[1], p[2] + sg.a[2]], b: [p[0] + sg.b[0], p[1] + sg.b[1], p[2] + sg.b[2]], dash: true, color: ci === d.sleeperI && ci === v.cur ? d.color : '#000', alpha: ap, par: -1, pi: 1, nofit: true });
+      out.push({ a: [p[0] + sg.a[0], p[1] + sg.a[1], p[2] + sg.a[2]], b: [p[0] + sg.b[0], p[1] + sg.b[1], p[2] + sg.b[2]], dash: true, color: ci === d.sleeperI && ci === v.cur ? d.color : artInk, alpha: ap, par: -1, pi: 1, nofit: true });
     });
   });
   // colonised nodes keep the tree they were colonised with (faded out in close
@@ -2331,7 +2410,12 @@ const PALETTES = {
   ice: ['#0d47a1', '#00838f', '#455a64', '#7b1fa2'],
   ember: ['#bf360c', '#e65100', '#f9a825', '#4e342e'],
 };
-const paletteColor = (i) => (PALETTES[treeCtl.palette] || PALETTES.spectrum)[i % 4];
+const paletteColor = (i) => {
+  // 'black' means "ink, no colour": resolve to the theme's ink so poly branches
+  // stay visible on dark grounds instead of literal black-on-black
+  const pal = treeCtl.palette === 'black' ? null : (PALETTES[treeCtl.palette] || PALETTES.spectrum);
+  return pal ? pal[i % 4] : artInk;
+};
 // line flavours: solid plus four dotted/dashed patterns
 const DASHES = { solid: [], dot: [2, 4], dash: [7, 4], dotdot: [7, 3, 2, 3], long: [11, 5] };
 const dashArr = (flav) => DASHES[flav] || DASHES.solid;
@@ -2967,7 +3051,7 @@ function liveTreeFrame(tree, dt) {
       // the pair's ink when the picked accent is the background colour. It fades
       // to black AND to the tree's default linewidth over the same window, so
       // neither color nor width jumps when the fade ends
-      color: s.acc ? blendHex(treeCtl.accColor === artBg ? artInk : treeCtl.accColor, '#000000', accF) : isPoly ? paletteColor(s.poly) : undefined,
+      color: s.acc ? blendHex(treeCtl.accColor === artBg ? artInk : treeCtl.accColor, artInk, accF) : isPoly ? paletteColor(s.poly) : undefined,
       width: s.acc ? treeCtl.accLW + (globalLW - treeCtl.accLW) * accF : undefined,
     };
   });
@@ -3871,6 +3955,15 @@ function onMidi(e) {
   const hi = st & 0xf0;
   const note = e.data[1];
   const vel = e.data.length > 2 ? e.data[2] : 0;
+  // the HUD log aggregates MIDI instead of logging per note: midiAgg counts the
+  // burst and drawLog pushes one 'N midinotes in Xs' line on a quiet gap or every
+  // 10 s of continuous play
+  if (hi === 0x90 || hi === 0x80) {
+    const t = Date.now();
+    if (!midiAgg || t - midiAgg.tLast > MIDI_QUIET_MS) midiAgg = { n: 0, t0: t, tLast: t };
+    midiAgg.n++;
+    midiAgg.tLast = t;
+  }
   // the live tree: a note-on starts a chew at a leaf branch and an accent
   // regrow at another joint; a note-off releases: accent fades to ink and the
   // leftover budget regrows. There is no auto trigger for the tree.
@@ -3947,11 +4040,18 @@ function onMidi(e) {
     vectHop(false);
     return;
   }
-  // termination: note-ons fire a cascade; in the tagging scene they are the later
-  // event that captures a mark; the engram re-places its knot
-  if (movement === 'v' || movement === 'v-av') {
+  // termination: the first step is the cage — a note-on is self-preservation,
+  // moving one tethered line away from the core into the cage; in the avalanche
+  // track note-ons fire a cascade; in the tagging scene they are the later event
+  // that captures a mark; the engram re-places its knot
+  if (movement === 'v-av') {
     if (hi !== 0x90 || vel === 0) return;
     terCascade();
+    return;
+  }
+  if (movement === 'v') {
+    if (hi !== 0x90 || vel === 0) return;
+    terSelfPreserve();
     return;
   }
   if (movement === 'v-tag') {
@@ -4411,7 +4511,8 @@ function regen(sd, rest) {
   // the seed is accepted through the balance guarantee: an unbalanced seed (a
   // primary born dead or shallow) is resampled deterministically before anything
   // is built from it, so every scene starts from a balanced tree
-  sd = treeSeedGuarantee(sd >>> 0);
+  const wantSeed = sd >>> 0;
+  sd = treeSeedGuarantee(wantSeed);
   seed = sd;
   foldLive = false; // a regen replaces any in-flight live fold
   // a regen replaces the tree: the saved fold model is stale until the next fold
@@ -4434,6 +4535,7 @@ function regen(sd, rest) {
   canonIII = treeIIIWorld(seed); // the fit envelope's release target for iii
   const m = MOVEMENTS[movement];
   rslog('regen', 'seed=', sd, 'movement=', movement, 'rest=', !!rest);
+  logPush('event', 'seed ' + sd + (sd !== wantSeed ? ' (guaranteed)' : ''));
   cur3 = m.build3 ? m.build3(seed) : null;
   if (movement === 'ii-int' || movement === 'ii-poly') liveTree = liveTreeMake(seed); // fresh live tree per seed
   trackAnim = false;
@@ -4569,7 +4671,7 @@ const CCMAP = {};
 // learn parameters are LOCAL: a scene control's binding belongs to that scene
 // (the same CC can mean different things in different scenes), while the global
 // controls keep one binding everywhere. Device config stays global either way.
-const GLOBAL_CC_KEYS = new Set(['prev', 'next', 'autoplay', 'movement', 'lw', 'ttlf', 'subf']);
+const GLOBAL_CC_KEYS = new Set(['prev', 'next', 'autoplay', 'movement', 'lw', 'ttlf', 'subf', 'logf']);
 const sceneCC = {}; // movement key -> { control id: cc }
 
 function ccGet(id) {
@@ -5043,7 +5145,7 @@ function setup() {
     const lwSync = () => { globalLW = +lwIn.value; const lv = document.getElementById('lwval'); if (lv) lv.textContent = globalLW.toFixed(2); persistSoon(); };
     lwIn.oninput = lwSync; lwIn.onchange = lwSync;
   }
-  // the two scene-title faders: global like lw, each with its own CC
+  // the scene-title faders + the HUD log fader: global like lw, each with its own CC
   const ttlfIn = document.getElementById('ttlf');
   if (ttlfIn) {
     const ttSync = () => { titleFade = +ttlfIn.value / 100; const lv = document.getElementById('ttlfval'); if (lv) lv.textContent = titleFade.toFixed(2); persistSoon(); };
@@ -5053,6 +5155,11 @@ function setup() {
   if (subfIn) {
     const sfSync = () => { subFade = +subfIn.value / 100; const lv = document.getElementById('subfval'); if (lv) lv.textContent = subFade.toFixed(2); persistSoon(); };
     subfIn.oninput = sfSync; subfIn.onchange = sfSync;
+  }
+  const logfIn = document.getElementById('logf');
+  if (logfIn) {
+    const lfSync = () => { logFade = +logfIn.value / 100; const lv = document.getElementById('logfval'); if (lv) lv.textContent = logFade.toFixed(2); persistSoon(); };
+    logfIn.oninput = lfSync; logfIn.onchange = lfSync;
   }
   // manual orbit: dragging on the canvas rotates the camera, Blender-style
   const cvEl = document.querySelector('#canvas-host canvas');
@@ -5175,6 +5282,8 @@ function applyAnimFromDOM() {
   if (ttEl) { titleFade = +ttEl.value / 100; const tv = document.getElementById('ttlfval'); if (tv) tv.textContent = titleFade.toFixed(2); }
   const subEl = document.getElementById('subf');
   if (subEl) { subFade = +subEl.value / 100; const sv = document.getElementById('subfval'); if (sv) sv.textContent = subFade.toFixed(2); }
+  const logEl = document.getElementById('logf');
+  if (logEl) { logFade = +logEl.value / 100; const lv = document.getElementById('logfval'); if (lv) lv.textContent = logFade.toFixed(2); }
   driftOn = document.getElementById('drift').checked;
   gravity = document.getElementById('grav').value / 100;
   orbit = document.getElementById('orb').value / 100;
@@ -5267,6 +5376,7 @@ function currentConfig() {
     sceneState,
     title: titleFade,
     subtext: subFade,
+    log: logFade,
     cc: Object.fromEntries(Object.keys(CCMAP).filter((k) => GLOBAL_CC_KEYS.has(k)).map((k) => [k, CCMAP[k].cc])),
     sceneCC,
     ui: { dev: !!document.getElementById('cfgdev').checked, dbg: !!document.getElementById('cfgdbg').checked },
@@ -5423,6 +5533,10 @@ function applyConfig(c) {
     document.getElementById('huea').value = c.hue.a;
     document.getElementById('hueb').value = c.hue.b;
   }
+  if (typeof c.log === 'number') {
+    const lgEl = document.getElementById('logf');
+    if (lgEl) { lgEl.value = String(c.log * 100); logFade = c.log; const lv = document.getElementById('logfval'); if (lv) lv.textContent = c.log.toFixed(2); }
+  }
   if (c.cam) applyCam(c.cam);
     if (c.camPresets) camPresets = c.camPresets;
     if (c.camScene) camScene = c.camScene;
@@ -5550,6 +5664,10 @@ function restore() {
     if (typeof c.subtext === 'number') {
       const subEl = document.getElementById('subf');
       if (subEl) { subEl.value = String(c.subtext * 100); subFade = c.subtext; const sv = document.getElementById('subfval'); if (sv) sv.textContent = c.subtext.toFixed(2); }
+    }
+    if (typeof c.log === 'number') {
+      const lgEl = document.getElementById('logf');
+      if (lgEl) { lgEl.value = String(c.log * 100); logFade = c.log; const lv = document.getElementById('logfval'); if (lv) lv.textContent = c.log.toFixed(2); }
     }
     if (c.cam) applyCam(c.cam);
     if (c.camPresets) camPresets = c.camPresets;
@@ -5978,9 +6096,414 @@ const SCENE_MV = {
 let titleFade = 1, subFade = 1, titleCur = 0, subCur = 0, titleKey = '', stPrev = 0;
 let glitchNext = 0, glitchUntil = 0;
 
+// ---- HUD log: the third globally-fadeable text layer ----
+// a right-column cyberdeck ticker of the data ON SCREEN: frame statistics from
+// the last drawn list plus per-scene viz state, diffed against the previous
+// push so only what changed is logged (2.5 s cadence + a snapshot on every scene
+// change); short event lines mark scene changes, seed regens, snapshot saves and
+// aggregated MIDI bursts. History lives across scene changes; only the fader
+// value persists. Tamzen has no middot / arrow glyph, so pairs join with ' | '
+// and scene changes read 'a -> b'.
+const LOG_CAP = 240;   // ring buffer cap
+const LOG_SHOW = 8;    // newest entries considered for the column
+const LOG_WRAP = 420;  // column wrap width
+const LOG_MARG = 44;   // right margin (mirrors the title block's left margin)
+const LOG_LINE = 19;   // 16px Tamzen leading (matches the subtext notes)
+const logLines = [];   // { t: wallClockMs, scene: movementKey, kind: 'status'|'event', text }
+let logFade = 1, logCur = 0, logPrev = 0, logTickNext = 0, logScene = null;
+let logBase = null; // last status push as key -> value: the diff baseline
+let midiAgg = null;    // { n, t0, tLast }: notes since the last aggregate flush
+const MIDI_QUIET_MS = 1200; // a gap this long closes the note burst
+const MIDI_AGG_MS = 10000;  // continuous play flushes one line this often
+
+function logPush(kind, text) {
+  logLines.push({ t: Date.now(), scene: movement, kind, text });
+  if (logLines.length > LOG_CAP) logLines.shift();
+}
+
+const logPct = (n, d) => (d > 0 ? Math.round((n / d) * 100) + '%' : '--');
+
+// the hatch presets each i-family scene draws (the log reads the SAME objects the
+// build closures use, so flags / step can never drift from the field)
+const HATCH_OPTS = { i: HATCH_INIT, 'i-expect': HATCH_CLEAN, 'i-wrong': HATCH_WRONG };
+
+// frame statistics: the data ON SCREEN itself — computed from rsDrawn, the last
+// stroked list, so every number describes exactly what is being looked at: the
+// line count, the angle histogram folded mod 90° onto 0..45° (the orthogonals
+// read as their axis peaks), and the line-length distribution — mu / sd are the
+// gaussian's parameters, the buckets count the lines past each threshold
+function frameStats() {
+  const list = rsDrawn;
+  if (!list || !list.length) return [];
+  const n = list.length;
+  let a1 = 0, a2 = 0, a3 = 0;
+  let sum = 0, sum2 = 0, mx = 0;
+  const lb = [0, 0, 0, 0, 0]; // <16, 16-32, 32-64, 64-128, >128 px
+  list.forEach((s) => {
+    const dx = s.b[0] - s.a[0], dy = s.b[1] - s.a[1];
+    let ang = Math.atan2(dy, dx);
+    ang = ((ang % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2); // 0..90°
+    if (ang > Math.PI / 4) ang = Math.PI / 2 - ang;              // fold onto 0..45°
+    const deg = (ang * 180) / Math.PI;
+    if (deg < 15) a1++; else if (deg < 30) a2++; else a3++;
+    const len = Math.hypot(dx, dy);
+    sum += len; sum2 += len * len;
+    if (len > mx) mx = len;
+    if (len < 16) lb[0]++; else if (len < 32) lb[1]++; else if (len < 64) lb[2]++; else if (len < 128) lb[3]++; else lb[4]++;
+  });
+  const mu = sum / n;
+  const sd = Math.sqrt(Math.max(0, sum2 / n - mu * mu));
+  return [
+    ['lines', n],
+    ['ang<15', a1], ['ang15-30', a2], ['ang30-45', a3],
+    ['lenMu', mu.toFixed(1)], ['lenSd', sd.toFixed(1)], ['lenMax', Math.round(mx)],
+    ['len<16', lb[0]], ['len16-32', lb[1]], ['len32-64', lb[2]], ['len64-128', lb[3]], ['len>128', lb[4]],
+  ];
+}
+
+// hatch preset parameters: the generative config the i-family scenes draw with
+// (the drawn counts / angles are frame statistics now)
+function hatchParams(key) {
+  const o = HATCH_OPTS[key] || HATCH_INIT;
+  const rows = [['step', o.step]];
+  const flags = [];
+  if (o.ring) flags.push('ring' + o.ring);
+  if (o.alias) flags.push('alias');
+  if (o.clip) flags.push('clip');
+  rows.push(['flags', flags.length ? flags.join(' ') : 'none']);
+  return rows;
+}
+
+// the frontier size the colonisation would hop to (mirrors vectHop's neighbour scan)
+function vectFrontier() {
+  if (!vect || !vect.colonizedSet) return 0;
+  const N = vect.N, mid = (N - 1) / 2;
+  const fr = new Set();
+  vect.colonizedSet.forEach((ci) => {
+    const c = vect.cells[ci];
+    if (!c) return;
+    const ix = c.x + mid, iy = c.y + mid, iz = c.z + mid;
+    VECT_NBR.forEach(([dx, dy, dz]) => {
+      const jx = ix + dx, jy = iy + dy, jz = iz + dz;
+      if (jx < 0 || jy < 0 || jz < 0 || jx >= N || jy >= N || jz >= N) return;
+      const j = (jx * N + jy) * N + jz;
+      if (!vect.colonizedSet.has(j)) fr.add(j);
+    });
+  });
+  return fr.size;
+}
+
+const depMetrics = () => {
+  if (!dep) return [];
+  return [
+    ['cells', dep.cells.length],
+    ['rank', dep.hi >= 0 && dep.rank ? dep.rank[dep.hi] : '--'],
+    ['hi', dep.hi],
+    ['t', dep.t.toFixed(2)],
+    ['sleeper', dep.sleeperI],
+    ['spacing', Math.round(dep.spacing)],
+  ];
+};
+
+function vectMetrics(collapse) {
+  return () => {
+    if (!vect) return [];
+    const rows = [
+      ['col', vect.colonizedSet.size + '/' + vect.cells.length],
+      ['frontier', vectFrontier()],
+      ['cur', vect.cur],
+      ['forks', vectCtl.forks],
+      ['grid', vect.N],
+      ['orient', vectCtl.orient],
+    ];
+    if (collapse) rows.push(['fold', ['x', 'y', 'z'].map((a) => colSpread(a) + 1).join('x')]);
+    return rows;
+  };
+}
+
+// per-scene metrics registry: [label, value] pairs read from live state at push
+// time. A scene missing here still gets the global rows above.
+const LOG_METRICS = {
+  'i': () => hatchParams('i'),
+  'i-expect': () => hatchParams('i-expect'),
+  'i-wrong': () => hatchParams('i-wrong'),
+  'i-ii': () => {
+    const rows = [];
+    const tgt = itoII && itoII.tree3 ? itoII.tree3.length : 0;
+    const gs = Math.min(0.98, 0.5 + pauseT);
+    let grown = 0;
+    if (tgt && tParam >= gs) {
+      const u = Math.min(1, (tParam - gs) / (1 - gs));
+      grown = Math.max(1, Math.floor(u * tgt));
+    }
+    rows.push(['grown', grown], ['target', tgt], ['t', tParam.toFixed(2)]);
+    rows.push(['yaw', growPose ? growPose.yaw.toFixed(2) : '--'], ['pitch', growPose ? growPose.pitch.toFixed(2) : '--']);
+    return rows;
+  },
+  'ii': () => {
+    const rows = [];
+    // the shared skeleton's topology (par/pi) is identical in both embeddings: the
+    // depth / fork / branch counts of canonIII ARE the ii tree's
+    const topo = canonIII;
+    if (topo && topo.length) {
+      const kids = {};
+      let maxD = 0;
+      topo.forEach((s) => {
+        if (s.par >= 0) (kids[s.par] = kids[s.par] || []).push(1);
+        let d = 0, p = s.par;
+        while (p >= 0) { d++; p = topo[p].par; }
+        if (d > maxD) maxD = d;
+      });
+      const kidKeys = Object.keys(kids);
+      rows.push(['depth', maxD], ['forks', kidKeys.filter((k) => kids[k].length >= 2).length], ['branches', kidKeys.length]);
+    }
+    if (liveTree) rows.push(['budget', liveTree.budget], ['alive', liveTree.alive], ['target', liveTree.target]);
+    rows.push(['palette', treeCtl.palette], ['dash', treeCtl.dash]);
+    return rows;
+  },
+  'ii-int': () => {
+    if (!liveTree) return [];
+    const t = liveTree;
+    const eaten = t.segs.reduce((n, s) => n + (s.die ? 1 : 0), 0);
+    const acc = t.segs.reduce((n, s) => n + (s.acc ? 1 : 0), 0);
+    return [
+      ['chews', t.chews.length],
+      ['eaten', eaten],
+      ['regrow', t.regrow ? t.regrow.joint + '+' + (t.regrow.ext || 0) : '--'],
+      ['accSegs', acc],
+      ['forks', treeForkCount(t)],
+      ['alive', t.alive], ['target', t.target],
+    ];
+  },
+  'ii-poly': () => {
+    if (!liveTree) return [];
+    const t = liveTree;
+    const sprouted = t.segs.reduce((n, s) => n + (s.poly != null && s.poly >= 0 && !s.die ? 1 : 0), 0);
+    const collapsed = t.segs.reduce((n, s) => n + (s.poly != null && s.poly >= 0 && s.die ? 1 : 0), 0);
+    return [
+      ['polyN', treeCtl.polyN],
+      ['held', t.poly ? 'yes' : 'no'],
+      ['sprouted', sprouted],
+      ['collapsed', collapsed],
+    ];
+  },
+  'ii-iii': () => [
+    ['phase', tParam < M_P0 ? 0 : tParam < M_P1 ? 1 : 2],
+    ['t', tParam.toFixed(2)],
+    ['foldLive', foldLive ? 1 : 0],
+    ['skew', morphSegs.some((s) => s.par < 0 && s.pi === 2) ? 1 : 0],
+    ['dashSegs', morphSegs.filter((s) => s.dash).length],
+    ['segs', morphSegs.length],
+  ],
+  'iii': () => {
+    const deg = (a) => Math.round((a * 180) / Math.PI);
+    return [
+      ['rot0', deg(rotAngles[0])], ['rot1', deg(rotAngles[1])], ['rot2', deg(rotAngles[2])],
+      ['voice', rotCtl.which],
+    ];
+  },
+  'iii-abl': () => {
+    if (!abl) return [];
+    return [
+      ['broken', abl.broken.filter(Boolean).length],
+      ['detached', abl.detached],
+      ['grafts', abl.graft.length],
+      ['slide', abl.slideCycle],
+      ['split', ablSplit],
+    ];
+  },
+  'iii-slp': () => {
+    if (!slp) return [];
+    return [
+      ['chunks', slp.chunkFirst ? slp.chunkFirst.filter((x) => x != null).length : '--'],
+      ['agent', slp.agentC],
+      ['fadeT', typeof slp.fadeT === 'number' ? slp.fadeT.toFixed(2) : '--'],
+      ['settled', slp.settled ? 1 : 0],
+    ];
+  },
+  'iii-iv': depMetrics,
+  'iv': depMetrics,
+  'iv-conf': vectMetrics(false),
+  'iv-col': vectMetrics(true),
+  'iv-col-v': () => {
+    if (!cv) return [];
+    const frags = cv.pieces.reduce((n, p) => n + p.frags.filter((f) => !f.gone).length, 0);
+    return [
+      ['phase', cv.done ? 'done' : cv.phase],
+      ['broken', logPct(cv.brokenSegs, cv.totalSegs)],
+      ['gone', logPct(cv.goneSegs, cv.totalSegs)],
+      ['pieces', cv.pieces.length],
+      ['frags', frags],
+      ['edge', cvCtl.edge.toFixed(2)],
+    ];
+  },
+  'v': () => {
+    if (!ter) return [];
+    const rows = [];
+    const cage = ter.cage;
+    if (cage) {
+      const lines = cage.lines;
+      const freed = lines.filter((ln) => ln.rel >= 0).length;
+      rows.push(['cage', lines.length], ['tethers', freed + '/' + lines.length],
+        ['organize', Math.min(1, (performance.now() - cage.t0) / 1600).toFixed(2)]);
+    }
+    rows.push(['casc', ter.casc.length], ['lit', ter.casc.reduce((n, c) => n + c.lit.size, 0)],
+      ['tags', ter.tags.length], ['caps', ter.caps.length]);
+    return rows;
+  },
+  'v-av': () => {
+    if (!ter) return [];
+    return [
+      ['casc', ter.casc.length],
+      ['front', ter.casc.reduce((n, c) => n + c.front.length, 0)],
+      ['lit', ter.casc.reduce((n, c) => n + c.lit.size, 0)],
+    ];
+  },
+  'v-tag': () => {
+    if (!ter) return [];
+    return [
+      ['tags', ter.tags.length],
+      ['captured', ter.caps.length],
+      ['lit', ter.casc.reduce((n, c) => n + c.lit.size, 0)],
+    ];
+  },
+  'v-eng': () => {
+    if (!ter || !ter.eng) return [];
+    return [['ord', ter.eng.ord.length], ['cha', ter.eng.cha.length], ['knot', ter.eng.knot.length]];
+  },
+  'vi': () => (ep && ep.mode === 'soup' ? LOG_METRICS['vi-soup']() : []),
+  'vi-soup': () => {
+    if (!ep) return [];
+    return [['copies', ep.copies.length], ['merge', depSmooth((performance.now() - ep.t0) / 20000).toFixed(2)]];
+  },
+  'vi-ckpt': () => {
+    if (!ep) return [];
+    return [['minis', ep.minis.length], ['blink', ep.blink ? ep.blink.k : '--']];
+  },
+  'vi-ign': () => (ep ? [['ign', ep.ign ? 1 : 0]] : []),
+  'vi-ent': () => [['step', HATCH_INIT.step]],
+  'vi-rep': () => [['step', HATCH_INIT.step]],
+  'vi-apo': () => (ep ? [['negated', ep.negSet ? ep.negSet.size : 0]] : []),
+  'vi-omega': () => (ep ? [['streams', ep.streams.length]] : []),
+};
+
+// status rows: the data on screen first — the frame statistics of the last drawn
+// list — then the transition state and the scene's registry rows, all as k=v
+// pairs. Fine-grained keys let the status diff pinpoint what moved.
+function logRows() {
+  const rows = [['scene', movement], ['mv', SCENE_MV[movement] || movement], ['seed', seed]];
+  rows.push(...frameStats());
+  if (seqActive || journeyActive || trackAnim || tweenActive) {
+    rows.push(['t', tParam.toFixed(2)]);
+    const m = MOVEMENTS[movement];
+    if (m && m.morph === 'i-ii') {
+      const p1 = 0.5, gs = Math.min(0.98, p1 + pauseT);
+      rows.push(['phase', tParam < p1 ? 'p1' : tParam < gs ? 'pause' : 'grow']);
+    } else if (m && m.morph === 'iii') {
+      rows.push(['phase', tParam < M_P0 ? 0 : tParam < M_P1 ? 1 : 2]);
+    }
+  }
+  const met = LOG_METRICS[movement];
+  if (met) { try { rows.push(...met()); } catch (e) { rows.push(['metrics', 'err']); } }
+  // a key repeated by the transition rows and a scene row (t / phase during a
+  // morph) keeps its first occurrence
+  const seen = new Set();
+  return rows.filter(([k]) => (seen.has(k) ? false : (seen.add(k), true)));
+}
+
+// the status push is a DIFF against the previous push: only changed or new keys
+// are logged, so an idle scene stays silent; the first push (and any push after
+// the baseline is dropped) is the full snapshot. A key that vanished with a scene
+// change simply leaves the baseline and re-enters as new when its scene returns.
+function logStatusPush() {
+  const rows = logRows();
+  const fmt = (rs) => rs.map(([k, v]) => k + '=' + v).join(' | ');
+  if (!logBase) {
+    logBase = new Map(rows.map(([k, v]) => [k, String(v)]));
+    logPush('status', fmt(rows));
+    return;
+  }
+  const changed = rows.filter(([k, v]) => logBase.get(k) !== String(v));
+  if (changed.length) logPush('status', fmt(changed));
+  logBase = new Map(rows.map(([k, v]) => [k, String(v)]));
+}
+
+// sober terminal column: bottom-right anchored, newest at the bottom, ink alpha =
+// logCur x per-entry age fade (newest 0.9 -> oldest 0.35), scene tag dimmer; no
+// glow, no border. The scene-change snapshot + the 2.5 s status cadence live here
+// so EVERY path that reassigns `movement` (navigate, config load, restore) is
+// logged exactly once.
+function drawLog() {
+  // MIDI note aggregation: a quiet gap closes the burst, continuous play flushes
+  // every 10 s — one 'N midinotes in Xs' line instead of a line per note
+  const dNow = Date.now();
+  if (midiAgg && (dNow - midiAgg.tLast > MIDI_QUIET_MS || dNow - midiAgg.t0 >= MIDI_AGG_MS)) {
+    const secs = Math.max(1, Math.round((midiAgg.tLast - midiAgg.t0) / 1000));
+    logPush('event', midiAgg.n + (midiAgg.n === 1 ? ' midinote in ' : ' midinotes in ') + secs + 's');
+    midiAgg = null;
+  }
+  if (logScene === null) logScene = movement; // first frame: no boot event line
+  else if (movement !== logScene) {
+    logPush('event', logScene + ' -> ' + movement);
+    logStatusPush();
+    logScene = movement;
+  }
+  const nowMs = millis();
+  if (nowMs - logTickNext >= 2500) { logTickNext = nowMs; logStatusPush(); }
+  const now = nowMs / 1000;
+  const dt = Math.min(0.1, Math.max(0, now - logPrev));
+  logPrev = now;
+  logCur += (logFade - logCur) * Math.min(1, dt * 24);
+  if (Math.abs(logFade - logCur) < 0.02) logCur = logFade;
+  if (logCur < 0.01) return;
+  const show = logLines.slice(-LOG_SHOW);
+  if (!show.length) return;
+  const ctx = drawingContext;
+  ctx.save();
+  ctx.font = '16px Tamzen';
+  ctx.textBaseline = 'top';
+  // wrap every entry first: the column height decides the bottom-up start
+  const entries = show.map((ln) => {
+    const tag = '[' + ln.scene + '] ';
+    const body = (ln.kind === 'status' ? '# ' : '> ') + ln.text;
+    return { ln, tag, wrapped: titleWrap(ctx, tag + body, LOG_WRAP) };
+  });
+  let totalH = 0;
+  entries.forEach((en) => { totalH += en.wrapped.length * LOG_LINE + 4; });
+  totalH -= 4;
+  let y = H - 40 - totalH;
+  const n = entries.length;
+  entries.forEach((en, i) => {
+    // age fade across the shown entries: oldest 0.35 -> newest 0.9
+    const a = (n > 1 ? 0.35 + 0.55 * (i / (n - 1)) : 0.9) * logCur;
+    const tagW = ctx.measureText(en.tag).width;
+    en.wrapped.forEach((wl, wi) => {
+      const ly = y + wi * LOG_LINE;
+      if (wi === 0) {
+        // dim scene tag + full-alpha remainder, right-aligned as one unit
+        const x0 = W - LOG_MARG - ctx.measureText(wl).width;
+        ctx.textAlign = 'left';
+        ctx.globalAlpha = a * 0.55;
+        ctx.fillStyle = artInk;
+        ctx.fillText(en.tag, x0, ly);
+        ctx.globalAlpha = a;
+        ctx.fillText(wl.slice(en.tag.length), x0 + tagW, ly);
+      } else {
+        ctx.textAlign = 'right';
+        ctx.globalAlpha = a;
+        ctx.fillStyle = artInk;
+        ctx.fillText(wl, W - LOG_MARG, ly);
+      }
+    });
+    y += en.wrapped.length * LOG_LINE + 4;
+  });
+  ctx.restore();
+}
+
 function draw() {
   drawScene();
   drawSceneTitle();
+  drawLog();
 }
 
 function titleWrap(ctx, text, maxW) {

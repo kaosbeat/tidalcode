@@ -192,9 +192,12 @@ identical formula and seed, so the static figure and the live sketch match.
   — declared on `:root` it substitutes against the root pair and never re-resolves —
   and `html` stays unpainted so body's background propagates to the viewport; custom
   thin square scrollbars read the same vars. The same key swaps the **canvas art
-  pair** (`artBg` / `artInk`, `ART_PALETTES`): the live sketch and its SVG export
-  draw in the palette's ink/ground, so the palette restyles the graphics too; the
-  static print source stays black on white.
+   pair** (`artBg` / `artInk`, `ART_PALETTES`): the live sketch and its SVG export
+   draw in the palette's ink/ground, so the palette restyles the graphics too; the
+   static print source stays black on white. Every stroke resolves to the theme
+   ink (`artInk`) — deployment grid, ghost lattice, sleeper settle, accent fade —
+   and the 'black' poly/abl palette means "ink, no colour": literal black strokes
+   would vanish on the dark grounds instead of reading as ink.
 - **Scene titles.** `draw()` wraps `drawScene()` (the old body) and calls
   `drawSceneTitle()`: `MV_TEXT` / `TR_TEXT` / `SCENE_MV` carry the movement titles,
   quotes and the track titles + provenance notes verbatim from
@@ -210,6 +213,32 @@ identical formula and seed, so the static figure and the live sketch match.
   `subFade` are global targets — dock faders `#ttlf` / `#subf` (`.cconly`, listed in
   `GLOBAL_CC_KEYS` like `lw`, persisted as `title` / `subtext`) — and the drawn alphas
   ease toward them, restarting from zero on every scene change (`titleKey`).
+- **HUD log.** `draw()` adds `drawLog()` after `drawSceneTitle()`: a bottom-right
+  ticker of the data on screen — a ring buffer of at most 240 lines (`logLines`,
+  `{t, scene, kind, text}`) fed by a status push on a 2.5 s cadence plus one snapshot
+  on every scene change (detected in `drawLog` by comparing `movement` with the logged
+  scene, so navigation, config loads and restore all log exactly once). The status is
+  a **diff** against the previous push (`logBase`): only changed or new keys are
+  logged, so an idle scene stays silent. Its core is `frameStats()` — statistics of
+  `rsDrawn`, the last stroked list: the line count, the angle histogram folded mod 90°
+  onto 0–45° (`ang<15` / `ang15-30` / `ang30-45`; the orthogonals read as their axis
+  peaks), and the line-length distribution (`lenMu` / `lenSd` / `lenMax` — the
+  gaussian's parameters — plus the `len<16` … `len>128` threshold buckets) — followed
+  by the scene's `LOG_METRICS` rows (live-tree chews / eaten / regrow, deployment
+  ranks, colonisation frontier, cage tethers, epoch streams, …), joined as `k=v` pairs
+  with ` | ` (Tamzen carries no middot glyph). Event lines stay short and distinct:
+  scene changes, `snapSave`, and `regen` (the seed, marked `(guaranteed)` when the
+  balance guarantee resampled it); MIDI notes aggregate instead of logging per note —
+  `midiAgg` counts the burst and `drawLog` pushes one `N midinotes in Xs` line on a
+  1.2 s quiet gap or every 10 s of continuous play. Interface state (camera, devices,
+  CC bindings) is deliberately not logged. Rendering: Tamzen 16 px, right margin
+  44 px, wrap 420 px, newest at the bottom, ink alpha = `logCur` × a per-entry age
+  fade (newest 0.9 → oldest 0.35) with a dimmer scene tag; no glow, no border.
+  `logFade` is the global target — dock fader `#logf` (`.cconly`, listed in
+  `GLOBAL_CC_KEYS` like `lw`, persisted as `log` in `currentConfig` + `applyConfig` +
+  `restore`) — and the drawn alpha eases toward it with the same `dt*24` + 0.02-snap
+  rule as the titles, without the scene-change restart. The history is live telemetry:
+  it is not persisted across reloads.
 - **Per-scene control state.** Every dock control tagged `.scctl` carries the scene
   it belongs to: leaving a scene stores its values, entering restores them (by
   dispatching the events, so the existing handlers apply them and persist). `.cconly`
@@ -659,14 +688,25 @@ contracted extent iv→v→vi.
   scenes: ambient spin shreds engine figures. Controls: `#cvth` / `#cvdr` /
   `#cvcu` / `#cvedge` (`.scctl`, CC-learnable); effect rows hidden, camera on the
   pile.
-- **v · termination** — provisional scene, one engine (`terSegs`) over the settled
-  aligned tree as residual structure: avalanches (the base; scale-free cascades growing
-  over the tree's parent links, children dropped at random so cascade sizes vary with
-  no characteristic size), synaptic tagging (faint marks decay unless a note-on captures
-  them; captured marks persist as solid crosses), and the criticality engram (ordered
-  lattice half / jittered chaotic half with a dense knot at the boundary). `#vgrp`
-  carries the cascade rate (`v.rate`); note-ons fire cascades / capture tags / re-place
-  the knot per mode.
+- **v · termination** — provisional scene, one engine (`terSegs`) over the copied
+   iv-col-v end state (the cube pieces) as residual structure. The **base is the
+   cage**: the accent energy connections organise on entry out of their radial core
+   connections onto a straight wireframe grid subdividing the cube (`terCage`:
+   3 axes × (n+1)² lattice lines, cube edges included), guarding the tree parts;
+   every line stays tethered to the core until a note-on frees it
+   (`terSelfPreserve`, self-preservation — the lines leave the collapsing core and
+   join the cage). The highlight cascade (lighting parts of the orthogonal
+   structure) moved out of the base into **synaptic tagging**; avalanches (the
+   `v-av` track; scale-free cascades growing over the tree's adjacency graph,
+   children dropped at random so cascade sizes vary with no characteristic size),
+   synaptic tagging (faint marks decay unless a note-on captures them; captured
+   marks persist as solid crosses; the highlight cascade pulses here), and the
+   criticality engram (ordered lattice half / jittered chaotic half with a dense
+   knot at the boundary) complete the movement. `#vgrp` carries the cascade rate
+   (`v.rate`); note-ons free a cage line (base) / fire cascades (`v-av`) / capture
+   tags (`v-tag`) / re-place the knot (`v-eng`) per mode. The thinning's gone-share
+   gate counts **broken** segments at break time (`cv.brokenSegs`), not faded
+   fragments, so the threshold stops destruction in real time.
 - **vi · epoch** — provisional scenes, one `epSegs` engine per track: model soup (the
   base; overlapping copies blend over ~20 s, `#vig` copies slider = `vi.copies`, a
   note-on re-spreads), orphaned checkpoint (static archive grid of frozen miniatures;

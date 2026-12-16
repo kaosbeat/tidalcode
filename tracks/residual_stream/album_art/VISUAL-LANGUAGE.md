@@ -91,6 +91,23 @@ track, written in one common style. It is the *what* (the picture and how it mov
   global faders, title and subtext, fade each block independently (CC-learnable in every
   scene, like linewidth); both ease in from zero on every scene change. Transitions carry
   no title.
+- **HUD log.** The third globally-fadeable text layer: a sober cyberdeck ticker anchored
+  bottom-right (right margin 44 px, wrap 420 px, newest at the bottom, at most eight
+  entries), set in Tamzen 16 px with no glow and no border. It is telemetry, not eye
+  candy, and it reports the data on screen rather than the interface: the core of every
+  status is the frame statistics of the last drawn list — line count, the angle
+  histogram folded mod 90° onto 0–45° (the orthogonals read as their axis peaks), and
+  the line-length distribution (mean / sd / max plus threshold buckets, the gaussian of
+  the figure) — around the scene's own metrics (chews / eaten / regrow for the live
+  tree, colonisation for the grid scenes, …). Status pushes are diffs: on the 2.5 s
+  cadence and on every scene change only the keys that changed are logged, so an idle
+  scene stays silent. Event lines stay short and distinct — scene changes, seed regens,
+  snapshot saves — and MIDI notes never log individually: they aggregate into one
+  `N midinotes in Xs` line per burst (a quiet gap closes it; continuous play flushes
+  every 10 s). Status lines are prefixed `#`, events `>`; each line keeps a dim scene
+  tag so the history stays readable across scene changes. One global fader (CC-learnable,
+  persisted as `log`) fades the column; the history itself is live telemetry and is not
+  persisted.
 ---
 
 ## the story (golden standard)
@@ -461,16 +478,21 @@ vocabulary to fail.
 ### v · termination — *the moment it stops mattering*
 - **graphic:** termination continues the **copy of iv-col-v's end state** — the
   reorganised cube pieces the thinning left behind, placed intact as the residual
-  structure (faint); what persists is what survived, not a rebuilt tree. The
-  scene's modes are what happens on top of that copy, and the scene's state
-  (running cascades, marks, captured knots) carries over into every track as-is.
-- **tracks:** *neuronal avalanche* (the movement base) — cascades propagate over the
-  tree's connectivity in scale-free bursts: branch truncation makes the sizes vary
-  with no characteristic size; a note-on fires one. *synaptic tagging* — faint marks
-  spawn on the tree and decay unless a later event captures them; a note-on is that
-  event, and captured marks stabilize and stay. *criticality engram* — an ordered
-  lattice half of the field and a jittered chaotic half, with a dense knot at their
-  boundary: the trace survives precisely because the system holding it no longer does.
+  structure (faint); what persists is what survived, not a rebuilt tree. The first
+  step is the **cage**: the yellow/orange energy connections to the core organise
+  themselves on entry into a straight wireframe grid subdividing the cube, around
+  the tree parts; every line stays tethered to the core until a note-on moves it
+  away into the cage — *self-preservation*. The scene's state (cage tethers,
+  running cascades, marks, captured knots) carries over into every track as-is.
+- **tracks:** *neuronal avalanche* — cascades propagate over the tree's connectivity
+  in scale-free bursts: branch truncation makes the sizes vary with no characteristic
+  size; a note-on fires one. *synaptic tagging* — faint marks spawn on the tree and
+  decay unless a later event captures them; a note-on is that event, and captured
+  marks stabilize and stay; the highlight animation that used to run in the base
+  (lighting parts of the orthogonal structure) pulses here. *criticality engram* —
+  an ordered lattice half of the field and a jittered chaotic half, with a dense knot
+  at their boundary: the trace survives precisely because the system holding it no
+  longer does.
 - **controls:** cascade rate; camera available; the generic effect rows are dropped.
 
 ### vi · epoch — *an era, not a stage*
