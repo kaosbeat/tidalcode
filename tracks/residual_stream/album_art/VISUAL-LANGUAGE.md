@@ -248,6 +248,14 @@ vocabulary to fail.
   clipping, aliasing — so it turns chaotic).
 - **animation:** ambient rotation / chaos; the view stays at its default flat pose (no
   orbit camera here).
+- **MIDI:** note-ons turn the field. A single note rotates the whole lattice uniformly
+  under an ADSR envelope; a chord (two or more notes) sends a radial wave of rotation
+  out from the centre — every radius is delayed by its distance from the middle, the
+  envelope respected at each step, so the turn starts in the middle and travels
+  outwards — and note-off eases the turn to a stop while the field holds the angle it
+  reached. The same radius always turns by the same amount, so the wave stays
+  symmetrical and never noisy. Speed, the ADSR and the wave speed are scene controls,
+  CC-learnable like everything else.
 
 ### i → ii — *attract · settle · grow*
 - **phase 1 · attract:** a particle condense — elements launch and fall into the ringed
