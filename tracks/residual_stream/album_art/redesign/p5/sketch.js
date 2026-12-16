@@ -52,8 +52,17 @@ let settleDur = 15; // seconds the attractor/settle phase (part 1) takes
 let hueA = 210, hueB = 20;
 let seq = null;
 let seqActive = false;
+// true while the ii→iii fold runs on the LIVE tree (folded in place); the landing
+// is reconciled into the canonical iii by a crossfade so `next` never jumps
+let foldLive = false;
 let transPlaying = true;
 let camCtl = { on: false, type: 'orbit', speed: 30, lens: 900, dist: 260, frame: 'wide' };
+// "wider" framing: a static distant view — the content sits centred and small at a
+// multiplied distance, and the camera itself does not move or shake (the automatic
+// motion delta is zeroed); manual gestures remain available as user control
+const CAM_WIDER_DIST = 2.2;
+const CAM_WIDER_SCALE = 0.55;
+const CAM_WIDER_STILL = { dYaw: 0, dPitch: 0, dolly: 1 };
 // manual (Blender-style) camera state: drag orbits, scroll wheel / trackpad pinch
 // zooms (dolly), middle-button drag / trackpad two-finger drag pans (screen offset)
 const camM = { yaw: 0, pitch: 0.3, drag: false, pdrag: false, lx: 0, ly: 0, dolly: 1, ox: 0, oy: 0 };
@@ -95,6 +104,18 @@ function camTypeSwitch() {
     camAnchor.pitch = camOriPitch - bp.pitch;
     camPh = 0;
   }
+}
+// restart the orbit phase at zero against the view the camera is actually at:
+// entering a scene (or recalling a preset) must never inherit a stale accumulated
+// phase — a phase carried over from earlier scenes would ease the hand-off onto a
+// target whole rotations away, sweeping the view through 4x360° of "catch-up" spin
+// (the longer the cam had been on before the cut, the longer the sweep)
+function camPhaseResync() {
+  if (camCtl.type === 'manual' || camCtl.type === 'jitter') return; // absolute types own the view
+  const bp = basePose();
+  camAnchor.yaw = camOriYaw - bp.yaw;
+  camAnchor.pitch = camOriPitch - bp.pitch;
+  camPh = 0;
 }
 // alignment branch rotation: one primary's whole subtree turns rigidly about the
 // world Y axis through the root (the root stays fixed). The panel toggles pick the
@@ -165,7 +186,30 @@ let camPresets = {}; // name -> snapshot of the whole camera setup
 let camScene = {};   // movement key -> preset name assigned to that scene
 let transPh = 0; // accumulated phase for the transition cam (grow orbit)
 let transRotCur = 0; // current pause vantage angle (grows while cam on, freezes off)
+// ---- camera hand-off: one shot, no cuts ----
+// on every scene entry the outgoing view (effective pose, fit scale, screen
+// centre) is frozen; the incoming scene's transform fades in over CAM_HANDOFF
+// seconds on the same curve, so the previous camera position is slowly erased
+// while the new movement fades in — the first frame of the next scene is the
+// previous scene's last frame plus the start of the ease, never a cut.
+const CAM_HANDOFF = 1.1;
+const Cam = { handoff: null, influence: 1, lastPose: null };
+function camFreezeHandoff() {
+  if (!Cam.lastPose || !camFitEnv.s || !camCenterCur.init) return; // nothing rendered yet
+  Cam.handoff = {
+    pose: { yaw: Cam.lastPose.yaw, pitch: Cam.lastPose.pitch, f: Cam.lastPose.f, dist: Cam.lastPose.dist, dolly: Cam.lastPose.dolly == null ? 1 : Cam.lastPose.dolly },
+    scale: camFitEnv.s, cx: camCenterCur.x, cy: camCenterCur.y,
+    t0: performance.now(),
+  };
+  Cam.influence = 0;
+}
+const camHandoffS = () => {
+  if (!Cam.handoff) return 1;
+  const u = Math.min(1, (performance.now() - Cam.handoff.t0) / (CAM_HANDOFF * 1000));
+  return u * u * (3 - 2 * u);
+};
 let cur3 = null;
+let rsDrawn = null; // last stroked 2D list (probe metric: rendered frame, not a source list)
 let morphSegs = [];
 let itoII = { src: [], tgt: [] };
 let trackMorph = null;
@@ -236,11 +280,16 @@ function fit3(segs, cam, w, h, pad) {
   const s = Math.min((w - 2 * pad) / (maxx - minx), (h - 2 * pad) / (maxy - miny));
   const ox = pad + (w - 2 * pad - (maxx - minx) * s) / 2 - minx * s;
   const oy = pad + (h - 2 * pad - (maxy - miny) * s) / 2 - miny * s;
+  // the last 2D transform fit3 applied: scenes that draw a fit3 list directly
+  // (the i→ii morph) feed this into the camera hand-off state so the freeze at a
+  // cut reads the transform that was actually on screen, not a stale camera pose
+  fit3Last = { s, ox, oy, cam };
   return segs.map((sg) => {
     const a = project(sg.a, cam), b = project(sg.b, cam);
     return { a: [ox + a[0] * s, oy + a[1] * s], b: [ox + b[0] * s, oy + b[1] * s], dash: !!sg.dash };
   });
 }
+let fit3Last = null;
 
 // ---- camera : an orbiting perspective camera around the focus object ----
 // when enabled the whole view is re-projected through a camera that circles the
@@ -264,9 +313,11 @@ function basePose() {
   // scene rests at the same far pose; its ghost lattice is nofit, so the fit
   // frames the rewritten tree while the lattice reads as context
   if (movement === 'iii-iv' || movement === 'iv' || movement === 'iv-conf' || movement === 'iv-col') return { ...CAM_III, dist: 30000 };
-  // ii→iii inherits the polysemanticity camera (treePose/treeCam) so the hand-off
-  // keeps the same view instead of jumping to a flat pose
-  if (movement === 'ii' || movement === 'ii-int' || movement === 'ii-poly' || movement === 'ii-iii') return { ...treePose() };
+  // ii→iii rests on CAM_III: the fold settles onto exactly the iii view
+  if (movement === 'ii-iii') return { ...CAM_III };
+  // the ii family rests on the shared tree pose (or the pose inherited from the
+  // i→ii grow, treeCam) so the hand-offs keep the same view
+  if (movement === 'ii' || movement === 'ii-int' || movement === 'ii-poly') return { ...treePose() };
   return { ...CAM3 };
 }
 
@@ -362,16 +413,11 @@ function camTargetWorld(segs) {
   return { p, r: radius(p, segs) };
 }
 
-function camRender(segs3, canon) {
+function camRender(segs3, canon, extra) {
   if (!segs3.length) return [];
   const nowMs = performance.now();
   const dtc = Math.min(0.1, Math.max(0, (nowMs - camFitPrev) / 1000));
   camFitPrev = nowMs;
-  // a scene cut restarts the fit envelope's holdoff: the incoming framing (the
-  // colony focus here, the grid elsewhere) holds for a beat so the first frames
-  // equal the previous scene's last frame, then eases in — never a snap, and
-  // never a jump on the cut frame itself
-  if (movement !== camFitMove) { camFitMove = movement; camFitEnv.t = nowMs; }
   // programmatic view tweens (preset lens, scene hand-offs): camM and lens ease
   // toward the target instead of snapping; a manual gesture cancels the tween
   if (camTween) {
@@ -406,12 +452,22 @@ function camRender(segs3, canon) {
   // zoom (camM.dolly) instead of resetting it, so a manual zoom-out carries into
   // orbit and every mode starts from the current view (no jump)
   const manual = on && (camCtl.type === 'manual' || camCtl.type === 'jitter');
-  const pose = manual
+  const inf = camHandoffS(); // the new movement fades in with the hand-off
+  Cam.influence = inf;
+  const wider = camCtl.frame === 'wider';
+  let pose = manual
     ? { yaw: camM.yaw, pitch: camM.pitch, dolly: camM.dolly }
-    : on ? (() => { const d = camDelta(); return { yaw: base.yaw + camAnchor.yaw + d.dYaw, pitch: base.pitch + camAnchor.pitch + d.dPitch, dolly: camM.dolly * d.dolly }; })()
+    : on ? (() => { const d = wider ? CAM_WIDER_STILL : camDelta(); return { yaw: base.yaw + camAnchor.yaw + d.dYaw * inf, pitch: base.pitch + camAnchor.pitch + d.dPitch * inf, dolly: camM.dolly * (1 + (d.dolly - 1) * inf) }; })()
       : { ...base, dolly: 1 };
+  if (extra && extra.yaw) pose = { ...pose, yaw: pose.yaw + extra.yaw };
+  // hand-off: the frozen outgoing pose is the start, the scene pose the target
+  if (Cam.handoff) {
+    const h = Cam.handoff.pose;
+    pose = { yaw: h.yaw + (pose.yaw - h.yaw) * inf, pitch: h.pitch + (pose.pitch - h.pitch) * inf, dolly: h.dolly + (pose.dolly - h.dolly) * inf };
+  }
   camOriYaw = pose.yaw; camOriPitch = pose.pitch;
-  const f = on ? camCtl.lens : base.f; // lens only while on; off matches the fit3 lists
+  let f = on ? camCtl.lens : base.f; // lens only while on; off matches the fit3 lists
+  if (Cam.handoff) f = Cam.handoff.pose.f + (f - Cam.handoff.pose.f) * inf;
   // pose rotation trig, hoisted once (the target maths and the final projection use it)
   const cy = Math.cos(pose.yaw), sy = Math.sin(pose.yaw);
   const cp = Math.cos(pose.pitch), sp = Math.sin(pose.pitch);
@@ -457,11 +513,12 @@ function camRender(segs3, canon) {
   // the movement's base distance. Eased, never snapped
   const distT = closeTarget
     ? Math.max(250, Math.min(8000, Math.max(tgt.r * 6, 1000 - f - z2c)))
-    : base.dist;
+    : base.dist * (camCtl.frame === 'wider' ? CAM_WIDER_DIST : 1);
   if (!camDistCur) camDistCur = distT;
   camDistCur += (distT - camDistCur) * Math.min(1, dtc / 0.7);
   const bd = camDistCur;
-  const dist = bd / pose.dolly; // rest pose (offset 0) matches the base view
+  let dist = bd / pose.dolly; // rest pose (offset 0) matches the base view
+  if (Cam.handoff) dist = Cam.handoff.pose.dist + (dist - Cam.handoff.pose.dist) * inf;
   // the lattice / colony content fades out in close framing (at close range the far
   // copies would sit behind the camera plane and streak)
   camCloseMix += ((closeTarget ? 1 : 0) - camCloseMix) * Math.min(1, dtc / 0.4);
@@ -538,6 +595,11 @@ function camRender(segs3, canon) {
     // or anything clamped behind the camera plane, would otherwise dominate the
     // bbox and collapse the close scale to a speck
     sDes = fitS(bboxOf(segs3, false, { p: tgt.p, r: Math.max(tgt.r * 3, 120) }));
+  } else if (camCtl.frame === 'wider') {
+    // wider: the same fit pulled back — the whole figure centred and small, read
+    // as a distant object instead of a full-frame fill
+    const held = rotAngles.some((v) => Math.abs(v) > 1e-3);
+    sDes = (canon && !held ? fitS(bboxOf(canon, false)) : fitS(bbF)) * CAM_WIDER_SCALE;
   } else {
     const held = rotAngles.some((v) => Math.abs(v) > 1e-3);
     sDes = canon && !held ? fitS(bboxOf(canon, false)) : fitS(bbF);
@@ -554,7 +616,9 @@ function camRender(segs3, canon) {
   // release); wide keeps the slow canonical release so the camera never pumps
   else if (nowMs - camFitEnv.t > (closeFraming ? 200 : 1200)) camFitEnv.s += (sDes - camFitEnv.s) * Math.min(1, dtc / (closeFraming ? 0.8 : 3.5));
   camFitEnv.s = Math.max(0.05, camFitEnv.s); // the scale never crosses zero
-  const scale = camFitEnv.s;
+  // hand-off: the fit scale starts at the frozen outgoing scale and eases onto
+  // the scene's own fit — the previous framing is erased, never snapped
+  const scale = Cam.handoff ? Cam.handoff.scale + (camFitEnv.s - Cam.handoff.scale) * inf : camFitEnv.s;
   // the desired screen centre. close: cancel the target's projection exactly (same
   // clamped divisor as pt()) so the subject sits at the canvas centre at any pose.
   // wide: place the centering bbox at the pad margin. The manual wheel (dolly)
@@ -596,7 +660,10 @@ function camRender(segs3, canon) {
   camCenterCur.vy += (om * om * (txY - camCenterCur.y) - 2 * om * camCenterCur.vy) * dtc;
   camCenterCur.x += camCenterCur.vx * dtc;
   camCenterCur.y += camCenterCur.vy * dtc;
-  const cx = camCenterCur.x, cyc = camCenterCur.y;
+  // hand-off: the screen centre starts at the frozen outgoing centre; the spring
+  // keeps tracking the desired centre underneath, so landing is seamless
+  let cx = camCenterCur.x, cyc = camCenterCur.y;
+  if (Cam.handoff) { cx = Cam.handoff.cx + (cx - Cam.handoff.cx) * inf; cyc = Cam.handoff.cy + (cyc - Cam.handoff.cy) * inf; }
   const pt = (p) => {
     const q = dOf(p, dist);
     return { p: [cx + q.x1 * q.d * scale, cyc - q.y1 * q.d * scale], fade: q.fade };
@@ -611,6 +678,8 @@ function camRender(segs3, canon) {
     };
   });
   camLastOut = out; // debug: the last projected frame (see camDbg)
+  Cam.lastPose = { yaw: camOriYaw, pitch: camOriPitch, f, dist, dolly: pose.dolly };
+  if (Cam.handoff && inf >= 1) Cam.handoff = null; // the ease landed: the scene owns the view
   return out;
 }
 
@@ -648,11 +717,68 @@ function terEng() {
   return { knot, ord, cha };
 }
 
+// the iv-col-v end state as clay pieces: the LIVE cv model first (whatever it
+// looks like at the cut — the as-is copy the hard requirement asks for), the
+// saved snapshot only for a direct entry with no live predecessor behind it
+function cvClayPieces() {
+  if (cv && cv.pieces && cv.pieces.length) {
+    return cv.pieces.map((p) => ({
+      local: p.local.map((s) => ({ a: s.a.slice(), b: s.b.slice(), color: s.color || null })),
+      pos: p.pos.slice(), q: { x: p.q.x, y: p.q.y, z: p.q.z, w: p.q.w },
+    }));
+  }
+  const snap = snapshots['iv-col-v'];
+  if (snap && snap.pieces && snap.pieces.length) {
+    // sanitized: an older saved stage may lack the quaternion or a position
+    return snap.pieces.map((p) => ({
+      local: (p.local || []).map((s) => ({ a: s.a, b: s.b, color: s.color || null })),
+      pos: p.pos || [0, 0, 0],
+      q: p.q || { x: 0, y: 0, z: 0, w: 1 },
+    }));
+  }
+  return null;
+}
+
 function terInit(mode) {
-  const segs = treeIIIWorld(seed);
+  // clay: the iv-col-v end state (the reorganised cube pieces) when the story
+  // arrives through it — termination runs on the copy, never on a rebuilt tree.
+  // The pieces carry no topology, so the cascade's graph is rebuilt from endpoint
+  // adjacency: the documented operation that makes the intact copy runnable.
+  // The aligned tree is only the fallback for a direct entry with no predecessor.
+  let segs = null, clay = null, endMap = null;
+  const pieces = cvClayPieces();
+  if (pieces) {
+    segs = [];
+    endMap = new Map();
+    pieces.forEach((p) => {
+      p.local.forEach((s) => {
+        const a = cvQRot(p.q, s.a), b = cvQRot(p.q, s.b);
+        const wa = [a[0] + p.pos[0], a[1] + p.pos[1], a[2] + p.pos[2]];
+        const wb = [b[0] + p.pos[0], b[1] + p.pos[1], b[2] + p.pos[2]];
+        const i = segs.length;
+        segs.push({ a: wa, b: wb, dash: false });
+        [wa, wb].forEach((pt) => {
+          const k = pt[0].toFixed(2) + ',' + pt[1].toFixed(2) + ',' + pt[2].toFixed(2);
+          if (!endMap.has(k)) endMap.set(k, []);
+          endMap.get(k).push(i);
+        });
+      });
+    });
+    clay = 'iv-col-v';
+  }
+  if (!segs) segs = treeIIIWorld(seed);
   const kids = [];
-  segs.forEach((s, i) => { if (s.par != null && s.par >= 0) (kids[s.par] = kids[s.par] || []).push(i); });
-  ter = { mode, seed, segs, kids, casc: [], tags: [], caps: [], eng: terEng(), last: performance.now(), acc: 0 };
+  if (clay) {
+    endMap.forEach((list) => {
+      if (list.length === 2) {
+        (kids[list[0]] = kids[list[0]] || []).push(list[1]);
+        (kids[list[1]] = kids[list[1]] || []).push(list[0]);
+      }
+    });
+  } else {
+    segs.forEach((s, i) => { if (s.par != null && s.par >= 0) (kids[s.par] = kids[s.par] || []).push(i); });
+  }
+  ter = { mode, seed, segs, kids, casc: [], tags: [], caps: [], eng: terEng(), last: performance.now(), acc: 0, clay };
 }
 
 // one avalanche: a connected front grows step by step; children are dropped at
@@ -670,7 +796,11 @@ function terCapture() {
 }
 
 function terSegs(mode) {
-  if (!ter || ter.mode !== mode || ter.seed !== seed) terInit(mode);
+  // the v family carries its state across mode changes: the copied clay, the
+  // running cascades, the tags and the captured marks all survive into the next
+  // track — only the behaviour changes; a re-init would throw the copy away
+  if (!ter || ter.seed !== seed) terInit(mode);
+  else { ter.mode = mode; ter.carried = true; }
   const now = performance.now();
   const dt = Math.min(0.1, (now - ter.last) / 1000);
   ter.last = now;
@@ -991,16 +1121,31 @@ function treeFreeII(sd) {
 // ---- iii · alignment : orthogonal stochastic tree — the aligned embedding of the
 // shared skeleton, with the skewPrimary (pi 2) subtree hinged about the origin (its
 // base) and the gapPrimary (pi 1) dashed, exactly as the old standalone treeIII ----
+// the saved ii→iii final model (re-saved on every fold completion, so a re-fold
+// updates it): the alignment scene and everything downstream of it continue from
+// the tree the fold produced instead of rebuilding a canonical skeleton
+function iiiFoldWorld() {
+  const st = snapshots['ii-iii'] && snapshots['ii-iii'].fold;
+  if (!st || !st.length) return null;
+  const piOf = new Array(st.length);
+  let rootN = 0;
+  st.forEach((s, i) => {
+    if (s.par < 0) { piOf[i] = rootN; rootN++; }
+    else piOf[i] = piOf[s.par];
+  });
+  return st.map((s, i) => ({ a: s.a, b: s.b, dash: s.dash, par: s.par, pi: piOf[i] }));
+}
+
 function treeIII(sd) {
-  const skewPt = (p) => rotX(rotY(p, 0.4), 0.4 * 0.6);
-  return buildAlign(sd).map((s) => (s.pi === 2
-    ? { a: skewPt(s.aa), b: skewPt(s.ab), dash: s.dash }
-    : { a: s.aa, b: s.ab, dash: s.dash }));
+  return treeIIIWorld(sd).map((s) => ({ a: s.a, b: s.b, dash: s.dash }));
 }
 
 // the aligned tree as WORLD segs carrying its topology (par/pi), so one primary's
-// whole subtree can be turned rigidly about the root (the alignment rotation)
+// whole subtree can be turned rigidly about the root (the alignment rotation);
+// when a fold model was saved it IS the tree (the fold baked its own skew)
 function treeIIIWorld(sd) {
+  const fold = iiiFoldWorld();
+  if (fold) return fold;
   const skewPt = (p) => rotX(rotY(p, 0.4), 0.4 * 0.6);
   return buildAlign(sd).map((s) => ({
     a: s.pi === 2 ? skewPt(s.aa) : s.aa,
@@ -1468,10 +1613,35 @@ const depSmooth = (u) => { const t = Math.max(0, Math.min(1, u)); return t * t *
 // playing never mutates the snapshot). Snapshots persist in localStorage and
 // export / import with save json / load json.
 let snapshots = {};
-const SNAP_KEY = { 'iii-abl': 'iii-abl', 'iii-slp': 'iii-slp', 'iii-iv': 'iv', 'iv': 'iv', 'iv-col-v': 'iv-col-v' };
+const SNAP_KEY = { 'ii-iii': 'ii-iii', 'iii-abl': 'iii-abl', 'iii-slp': 'iii-slp', 'iii-iv': 'iv', 'iv': 'iv', 'iv-col-v': 'iv-col-v' };
 
 function snapSave(key) {
-  const get = { 'iii-abl': () => abl, 'iii-slp': () => slp, 'iv': () => dep, 'iv-col-v': () => { const src = cvPileFromVect(); return src.length ? { pieces: src.map((sp) => ({ local: sp.local, pos: sp.pos, r: cvRadius(sp.local), axis: cvAxis(sp.local) })) } : (cv ? { pieces: cv.pieces.map(cvPilePiece) } : null); } }[key];
+  const get = {
+    'ii-iii': () => (morphSegs && morphSegs.length ? {
+      // the final model = the aligned endpoints morphIII3 lands on (aa/ab); the
+      // hinge skew is baked into the HINGE SUBTREE only, exactly as the t=1 frame
+      // applies it, so alignment continues the view ii→iii actually settled on
+      fold: (() => {
+        const skew = morphSegs.some((s) => s.par < 0 && s.pi === 2);
+        const pt = (p) => rotX(rotY(p, 0.4), 0.24);
+        let inSub = null;
+        if (skew) {
+          const hinge = morphSegs.findIndex((s) => s.par < 0 && s.pi === 2);
+          const kids = {};
+          morphSegs.forEach((s, i) => { if (s.par >= 0) (kids[s.par] = kids[s.par] || []).push(i); });
+          inSub = new Set([hinge]);
+          const st = [hinge];
+          while (st.length) { const i = st.pop(); (kids[i] || []).forEach((c) => { if (!inSub.has(c)) { inSub.add(c); st.push(c); } }); }
+        }
+        return morphSegs.map((s, i) => {
+          const sk = skew && inSub.has(i);
+          return { par: s.par, a: sk ? pt(s.aa.slice()) : s.aa.slice(), b: sk ? pt(s.ab.slice()) : s.ab.slice(), dash: !!s.dash };
+        });
+      })(),
+    } : null),
+    'iii-abl': () => abl, 'iii-slp': () => slp, 'iv': () => dep,
+    'iv-col-v': () => { const p = cvClayPieces(); return p ? { pieces: p } : null; },
+  }[key];
   if (!get) return false;
   const st = get();
   if (!st) return false;
@@ -1486,6 +1656,7 @@ function snapPrereq(target) {
   if (target === 'iii-slp') return { key: 'iii-abl', ready: !!abl && !!abl.broken[0] && !!abl.broken[1] && abl.detached >= ablSplit };
   if (target === 'iii-iv' || target === 'iv') return { key: 'iii-slp', ready: !!slp && !!slp.settled };
   if (target === 'iv-conf') return { key: 'iv', ready: !!dep && dep.t >= 1 };
+  if (target === 'v') return { key: 'iv-col-v', ready: !!cv && cv.done };
   return null;
 }
 
@@ -1495,6 +1666,7 @@ function snapUse(target) {
   const s = JSON.parse(JSON.stringify(snapshots[p.key]));
   if (p.key === 'iii-abl') abl = s;
   else if (p.key === 'iii-slp') { slp = s; slp.fadeT = 1; slp.settled = true; }
+  else if (p.key === 'iv-col-v') { /* cvInit restores the saved cube pieces itself */ }
   else { dep = s; dep.t = 1; }
   rslog('snapshot restored', p.key, 'for', target);
 }
@@ -1567,7 +1739,17 @@ function vectInit() {
   let unit = 0;
   d.shape.forEach((sg) => { unit += Math.hypot(sg.b[0] - sg.a[0], sg.b[1] - sg.a[1], sg.b[2] - sg.a[2]); });
   unit = d.shape.length ? unit / d.shape.length : 40;
-  vect = { unit, budget: d.shape.length, cells: gridLattice(vectCtl.grid), N: vectCtl.grid, colonized: {}, colonizedSet: new Set(), cur: -1, tree: null, t: 0 };
+  // clay: the deployed end grid — dep's lattice and its sleeper shape — placed
+  // as the ghost lattice the colonisation runs on; the first frame is exactly
+  // the deployment state's last frame. The grid slider is the documented rebuild
+  // operation and drops the clay when it changes the lattice.
+  const clay = true;
+  vect = {
+    unit, budget: d.shape.length,
+    cells: d.cells.map((c) => ({ x: c.x, y: c.y, z: c.z })),
+    N: DEP_N, colonized: {}, colonizedSet: new Set(), cur: -1, tree: null, t: 0,
+    clayDep: clay, ghostShape: d.shape,
+  };
   vectReset();
 }
 
@@ -1860,7 +2042,10 @@ function cvInit(sd) {
 // detached part (plus the cut segment) floats away and fades, and the body
 // shrinks with every break, so the gone share is the fraction of ALL geometry
 function cvBreakOne() {
-  if (!cv) return false;
+  // the thinning stops at the gone-share threshold: once the gone share is
+  // reached the scene reorganises into the cube (phase 1) and deletes nothing —
+  // triggers after that point are no-ops, not more destruction
+  if (!cv || cv.phase !== 0 || cv.done) return false;
   const cand = cv.pieces.filter((p) => p.local.length >= 1);
   if (!cand.length) return false;
   const p = cand[(cv.rng() * cand.length) | 0];
@@ -2018,7 +2203,12 @@ function cvUpdate(dt) {
       ];
       p.q = cvQNlerp(p.q0, p.q1, e);
     });
-    if (u >= 1) { cv.done = true; cv.linesT = cv.t; rslog('cv', 'handoff lines to the centre'); }
+    if (u >= 1) {
+      cv.done = true; cv.linesT = cv.t; rslog('cv', 'handoff lines to the centre');
+      // the end state is saved the moment the cube settles: v · termination
+      // continues from exactly this model
+      snapSave('iv-col-v');
+    }
   }
   const rows = document.querySelectorAll('#transcv .grp.ph');
   if (rows.length === 2) {
@@ -2150,6 +2340,41 @@ const easeBurst = (g) => { const c = 1.7, t = g - 1; return 1 + (c + 1) * t * t 
 const easeSprout = (g) => 1 - (1 - g) * (1 - g);
 const growEase = (g) => (treeCtl.grow === 'burst' ? easeBurst(g) : treeCtl.grow === 'sprout' ? easeSprout(g) : g);
 
+// ---- seed balance guarantee : the training tree starts balanced, and the
+// balance carries into every downstream scene ----
+// three primaries sprout from the root by construction, but a primary can be born
+// dead (a lone root segment when its first grow rolls no children) or shallow next
+// to a deep sibling; the alignment phase later needs three branches that are each a
+// tree in their own right. A seed is valid when every primary holds at least
+// TREE_MIN_N segments and its depth is within TREE_DEPTH_GAP of the deepest one
+// (max depth 8 -> min depth 5 style balance). Invalid seeds are resampled
+// deterministically at acceptance (regen), so the default seed, typed seeds and
+// random regens all arrive balanced.
+const TREE_MIN_N = 100;
+const TREE_DEPTH_GAP = 3;
+function treeSeedStats(sd) {
+  const segs = buildAlign(sd);
+  const kids = {};
+  segs.forEach((s, i) => { if (s.par >= 0) (kids[s.par] = kids[s.par] || []).push(i); });
+  const per = segs.map((s, i) => i).filter((i) => segs[i].par < 0).map((r) => {
+    let n = 0, d = 0;
+    const st = [[r, 0]];
+    while (st.length) { const [i, dep] = st.pop(); n++; if (dep > d) d = dep; (kids[i] || []).forEach((c) => st.push([c, dep + 1])); }
+    return { n, d };
+  });
+  return { per, maxD: per.reduce((m, p) => Math.max(m, p.d), 0) };
+}
+function treeSeedValid(sd) {
+  const st = treeSeedStats(sd);
+  return st.per.length >= 3 && st.per.every((p) => p.n >= TREE_MIN_N && p.d >= st.maxD - TREE_DEPTH_GAP);
+}
+// deterministic resample: the same invalid seed always lands on the same valid one
+function treeSeedGuarantee(sd) {
+  let s = sd >>> 0, tries = 0;
+  while (tries < 4096 && !treeSeedValid(s)) { s = (s * 1664525 + 1013904223) >>> 0; tries++; }
+  return s;
+}
+
 function liveTreeMake(sd) {
   const rng = mulberry32(sd);
   const segs = [];
@@ -2176,8 +2401,23 @@ function liveTreeMake(sd) {
   tree.regrow = null;
   tree.accFade = [];
   tree.budget = 0;
+  tree.forksLost = 0;
   tree.rngLive = mulberry32((sd ^ 0x7e3b) >>> 0);
   tree.forksRef = treeForkCount(tree);
+  // balance floors for this tree: chew stops before a primary drops below them,
+  // so no branch is ever eaten down to a stub
+  const kidsM = {};
+  segs.forEach((s, i) => { if (s.par >= 0) (kidsM[s.par] = kidsM[s.par] || []).push(i); });
+  let maxD = 0;
+  segs.forEach((s, i) => {
+    if (s.par >= 0) return;
+    let d = 0;
+    const st = [[i, 0]];
+    while (st.length) { const [j, dep] = st.pop(); if (dep > d) d = dep; (kidsM[j] || []).forEach((c) => st.push([c, dep + 1])); }
+    if (d > maxD) maxD = d;
+  });
+  tree.floorN = TREE_MIN_N;
+  tree.floorD = Math.max(4, maxD - TREE_DEPTH_GAP);
   // headroom above the target so regrowth can top the tree back up even for large
   // seeds (a fixed cap would block regrowth and let the tree shrink)
   tree.cap = Math.max(900, Math.ceil(segs.length * 1.15) + 50);
@@ -2186,13 +2426,17 @@ function liveTreeMake(sd) {
   // piled-up dead segments can never block regrowth and drain the tree.
   const growFrom = (idx, energy, g, budget, fork, col) => {
     const s = segs[idx];
+    if (!s) return; // a stale index (remap / pruned parent) must never crash the frame
     if (energy <= 0 || tree.alive >= tree.cap || (budget && budget.left <= 0)) return;
     const roll = rng();
     let n = 0;
     if (roll < 0.1) n = 0; else if (roll < 0.4) n = 1; else if (roll < 0.7) n = 2; else if (roll < 0.9) n = 3; else n = 4;
     if (fork && n < 2) n = 2;
+    // children are created BEFORE recursing into them: a depth-first dive would
+    // spend the whole chunk budget on its first chain and never fork
+    const made = [];
     for (let k = 0; k < n; k++) {
-      if ((budget && budget.left <= 0) || tree.alive >= tree.cap) return;
+      if ((budget && budget.left <= 0) || tree.alive >= tree.cap) break;
       const j = [(rng() * 2 - 1) * 0.6, (rng() * 2 - 1) * 0.6, (rng() * 2 - 1) * 0.6];
       let d = [s.dir[0] + j[0], s.dir[1] + j[1], s.dir[2] + j[2]];
       const m = Math.hypot(d[0], d[1], d[2]) || 1;
@@ -2203,8 +2447,9 @@ function liveTreeMake(sd) {
       segs.push({ par: idx, a: s.b, b: [s.b[0] + d[0] * nl, s.b[1] + d[1] * nl, s.b[2] + d[2] * nl], depth: s.depth + 1, dir: d, len: nl, g: g == null ? 1 : g, d: 0, die: false, poly: col == null ? -1 : col });
       tree.alive++;
       if (budget) budget.left--;
-      growFrom(segs.length - 1, energy - (1 + Math.floor(rng() * 2)), g, budget, false, col);
+      made.push(segs.length - 1);
     }
+    made.forEach((id) => growFrom(id, energy - (1 + Math.floor(rng() * 2)), g, budget, fork, col));
   };
   tree.growFrom = growFrom;
   return tree;
@@ -2248,10 +2493,101 @@ function treeLeafPath(tree) {
   const pool = leaves.length ? leaves : live.filter((i) => tree.segs[i].depth >= 2);
   if (!pool.length) return null;
   let i = pool[Math.floor(rng() * pool.length)];
+  // a chew that would cut the accent regrow's branch is rejected: retry leaves
+  let guard0 = 0;
+  while (i >= 0 && tree.regrow && guard0++ < 6) {
+    if (!treePathHitsJoint(tree, i, tree.regrow.joint)) break;
+    const alt = pool[Math.floor(rng() * pool.length)];
+    if (alt === i) break;
+    i = alt;
+  }
   const path = [];
   let guard = 0;
-  while (i >= 0 && guard++ < 400) { path.push(i); i = tree.segs[i].par; }
+  // collapsing cannot go past the root: the path stops above depth 0
+  while (i >= 0 && tree.segs[i].depth > 0 && guard++ < 400) { path.push(i); i = tree.segs[i].par; }
   return path;
+}
+
+// is `a` an ancestor of `b` (or the same segment)?
+function treeIsAnc(tree, a, b) {
+  let i = b;
+  let guard = 0;
+  while (i >= 0 && guard++ < 1000) { if (i === a) return true; i = tree.segs[i].par; }
+  return false;
+}
+
+// does the leaf→root chain from `leaf` run through / cut the regrow's joint?
+function treePathHitsJoint(tree, leaf, joint) {
+  let i = leaf;
+  let guard = 0;
+  while (i >= 0 && guard++ < 400) {
+    if (i === joint || treeIsAnc(tree, i, joint) || treeIsAnc(tree, joint, i)) return true;
+    i = tree.segs[i].par;
+  }
+  return false;
+}
+
+// move the accent regrow to a joint no chew path runs through / cuts
+function treeRetargetRegrow(tree) {
+  if (!tree.regrow) return;
+  const kids = liveChildren(tree);
+  const joints = tree.segs.map((s, i) => i).filter((i) => !tree.segs[i].die && tree.segs[i].depth >= 2 && (kids[i] || []).length);
+  if (!joints.length) return;
+  let tries = 0, pick = -1;
+  while (tries++ < 24 && pick < 0) {
+    const j = joints[Math.floor(tree.rngLive() * joints.length)];
+    let hit = false;
+    for (const c of tree.chews) {
+      for (const pseg of c.path) {
+        if (pseg === j || treeIsAnc(tree, pseg, j) || treeIsAnc(tree, j, pseg)) { hit = true; break; }
+      }
+      if (hit) break;
+    }
+    if (!hit) pick = j;
+  }
+  if (pick >= 0) { tree.regrow.joint = pick; tree.regrow.base = pick; tree.regrow.ext = 0; }
+}
+
+// does deleting `i` (with its side / fork subtrees) cut the accent branch off
+// from the root: the regrow's joint, or ANY living accent segment, below it?
+function treeWouldCutAccent(tree, i) {
+  if (tree.regrow && treeIsAnc(tree, i, tree.regrow.joint)) return true;
+  for (let k = 0; k < tree.segs.length; k++) {
+    const s = tree.segs[k];
+    if (s.acc && !s.die && treeIsAnc(tree, i, k)) return true;
+  }
+  return false;
+}
+
+// would killing `i` (with the downstream the chew takes with it) drop its primary
+// below the tree's balance floors? Complete destruction of a branch leaves the
+// alignment phase without a third tree; the chew stops at the floors instead, so a
+// branch is eaten down to a minimum viable tree, never to a stub
+function treeChewFloorOk(tree, i) {
+  const segs = tree.segs;
+  const kids = liveChildren(tree);
+  // the segments this kill removes: passing a fork takes every downstream branch,
+  // a single-child cut takes the segment and its children's subtrees
+  const removed = new Set();
+  const take = (id) => {
+    if (removed.has(id) || segs[id].die) return;
+    removed.add(id);
+    (kids[id] || []).forEach((k) => { if (!segs[k].die) take(k); });
+  };
+  const lk = (kids[i] || []).filter((k) => !segs[k].die);
+  if (lk.length >= 2) lk.forEach(take);
+  else { take(i); (kids[i] || []).forEach((k) => { if (!segs[k].die) take(k); }); }
+  // the primary the kill sits in, and what survives it
+  let p = i;
+  while (segs[p].par >= 0) p = segs[p].par;
+  let n = 0, d = 0;
+  const walk = (id, dep) => {
+    if (removed.has(id) || segs[id].die) return;
+    n++; if (dep > d) d = dep;
+    (kids[id] || []).forEach((k) => walk(k, dep + 1));
+  };
+  walk(p, 0);
+  return n >= tree.floorN && d >= tree.floorD;
 }
 
 function treeStartChew(tree, note) {
@@ -2263,10 +2599,12 @@ function treeStartChew(tree, note) {
 
 // regrow a chunk of the budget from a joint; accent tags the new segments so
 // they render in the accent colour/width until they fade to ink
-function treeRegrowChunk(tree, joint, accent) {
-  const chunk = { left: 2 };
+function treeRegrowChunk(tree, joint, accent, fork) {
+  // the chunk never exceeds the remaining budget, so a regrow can never push
+  // the alive count past target; its size gives the new branch depth and forks
+  const chunk = { left: Math.max(2, Math.min(6 + treeCtl.mult, tree.budget)) };
   const before = tree.segs.length;
-  tree.growFrom(joint, treeCtl.complexity + 2 + (treeCtl.mult - 1) * 2, 0, chunk, true);
+  tree.growFrom(joint, treeCtl.complexity + 2 + (treeCtl.mult - 1) * 2, 0, chunk, fork !== false);
   const added = tree.segs.length - before;
   for (let i = before; i < tree.segs.length; i++) {
     if (accent) { tree.segs[i].acc = 1; tree.segs[i].accF = 0; }
@@ -2277,12 +2615,14 @@ function treeRegrowChunk(tree, joint, accent) {
 
 function treeSpendBudget(tree, accent) {
   let guard = 0;
-  while (tree.budget > 0 && guard++ < 400) {
+  // refill stops AT the target: ii-poly's kept divergent branch adds live segments
+  // outside the budget, so refilling the whole budget on top would overshoot it
+  while (tree.budget > 0 && tree.alive < tree.target && guard++ < 400) {
     const kids = liveChildren(tree);
     const joints = tree.segs.map((s, i) => i).filter((i) => !tree.segs[i].die && tree.segs[i].depth >= 2 && (kids[i] || []).length);
     if (!joints.length) break;
     const j = joints[Math.floor(tree.rngLive() * joints.length)];
-    if (!treeRegrowChunk(tree, j, accent)) break;
+    if (!treeRegrowChunk(tree, j, accent, tree.forksLost > 0)) break;
   }
 }
 
@@ -2328,13 +2668,41 @@ function treeTopUpForks(tree) {
     }
     kids2 = liveChildren(tree);
   }
+  // and the other way: forked regrow can overshoot the reference, so prune one
+  // leaf child of a two-child fork (the joint stops being a fork) PAIRED with
+  // adding one child at a leaf joint (which does not create a fork): the fork
+  // count comes back to the reference and alive stays at target
+  let excess = 0;
+  while (excess++ < 160 && forkNow() > target) {
+    kids2 = liveChildren(tree);
+    const forkKids = [];
+    segs.forEach((s, i) => {
+      if (s.die) return;
+      const lk = (kids2[i] || []).filter((c) => !segs[c].die);
+      if (lk.length === 2) lk.forEach((c) => { if (!(kids2[c] || []).some((k) => !segs[k].die)) forkKids.push([i, c]); });
+    });
+    if (!forkKids.length) break;
+    const pair = forkKids[Math.floor(tree.rngLive() * forkKids.length)];
+    segs[pair[1]].die = true;
+    const leafJoints = segs.map((s, i) => i).filter((i) => !segs[i].die && segs[i].depth >= 2 && !(kids2[i] || []).some((k) => !segs[k].die));
+    if (!leafJoints.length) break;
+    const li = leafJoints[Math.floor(tree.rngLive() * leafJoints.length)];
+    const s = segs[li];
+    const j = [(tree.rngLive() * 2 - 1) * 0.6, (tree.rngLive() * 2 - 1) * 0.6, (tree.rngLive() * 2 - 1) * 0.6];
+    let d = [s.dir[0] + j[0], s.dir[1] + j[1], s.dir[2] + j[2]];
+    const m = Math.hypot(d[0], d[1], d[2]) || 1;
+    d = [d[0] / m, d[1] / m, d[2] / m];
+    const nl = Math.max(10, s.len * (0.78 + (tree.rngLive() * 2 - 1) * 0.12));
+    segs.push({ par: li, a: s.b, b: [s.b[0] + d[0] * nl, s.b[1] + d[1] * nl, s.b[2] + d[2] * nl], depth: s.depth + 1, dir: d, len: nl, g: 0, d: 0, die: false });
+  }
 }
 
 // polysemanticity sprout: divergent differently-coloured branches on one branch;
-// note-driven in ii-poly (the cooldown advances on the frame clock)
+// fully note-driven: a note-on sprouts (one mutation at a time), the note-off
+// releases it (treePolyCollapse keeps one and collapses the rest)
 function treePolySprout(tree) {
   const { rng, segs } = tree;
-  if (tree.polyCd > 0) return false;
+  if (tree.poly) return false;
   const alive = segs.map((s, i) => i).filter((i) => !segs[i].die);
   const br = alive.filter((i) => segs[i].depth > 0);
   if (!br.length) return false;
@@ -2353,8 +2721,27 @@ function treePolySprout(tree) {
     tree.alive++;
     tree.growFrom(id, treeCtl.complexity + 2, 0, null, false, k);
   }
-  tree.poly = { ids, t: 0 };
-  tree.polyCd = 4 + rng() * 6;
+  tree.poly = { ids, holdT: 0 };
+  return true;
+}
+
+// missed note-off failsafe: a held mutation collapses on its own after a long
+// window, so a dropped note-off can never strand the colored branches
+const POLY_MAX_HOLD = 12; // seconds
+
+// note-off releases the mutation: one divergent branch is kept, the rest collapse
+// with their whole subtrees
+function treePolyCollapse(tree) {
+  if (!tree.poly) return false;
+  const kids = liveChildren(tree);
+  const kill = (id) => {
+    if (!tree.segs[id] || tree.segs[id].die) return;
+    tree.segs[id].die = true; tree.alive--;
+    (kids[id] || []).forEach(kill);
+  };
+  const keepId = tree.poly.ids[Math.floor(tree.rngLive() * tree.poly.ids.length)];
+  tree.poly.ids.forEach((id) => { if (id !== keepId) kill(id); });
+  tree.poly = null;
   return true;
 }
 
@@ -2366,6 +2753,9 @@ function treeEndNote(tree, note) {
     tree.accFade.push({ t: 0, segs: tree.segs.filter((s) => s.acc && !(s.accF >= 1)) });
     tree.regrow = null;
   }
+  // recount first: chew kills never decrement tree.alive, and the refill below
+  // stops at the target using it
+  tree.alive = tree.segs.reduce((n, s) => n + (s.die ? 0 : 1), 0);
   treeSpendBudget(tree, false);
   treeTopUpForks(tree);
   tree.alive = tree.segs.reduce((n, s) => n + (s.die ? 0 : 1), 0);
@@ -2383,7 +2773,7 @@ function liveTreeFrame(tree, dt) {
   // downstream branch at once into the regrow budget
   if (tree.chews && tree.chews.length) {
     const kids = liveChildren(tree);
-    const chewRate = treeCtl.speed / 10; // segments per second
+    const chewRate = treeCtl.speed / 40; // segments per second: slow enough to SEE the collapse
     tree.chews.forEach((c) => {
       if (c.done) return;
       c.acc += dt * chewRate;
@@ -2391,21 +2781,51 @@ function liveTreeFrame(tree, dt) {
         c.acc -= 1;
         const i = c.path[c.i++];
         if (i == null || tree.segs[i].die) { c.done = true; break; }
+        // never cut into the branch the accent is growing on: if this segment
+        // would take the regrow's joint (or any living accent segment) with it,
+        // restart this chew from a leaf that stays clear of the accent
+        if (treeWouldCutAccent(tree, i)) {
+          const np = treeLeafPath(tree);
+          if (np && np.length) { c.path = np; c.i = 0; c.acc = 0; } else { c.done = true; }
+          continue;
+        }
+        // balance floors: the chew stops before a primary drops below a tree in
+        // its own right, so destruction never leaves a stub for alignment
+        if (!treeChewFloorOk(tree, i)) { c.done = true; break; }
         const liveK = (kids[i] || []).filter((k) => !tree.segs[k].die);
         if (liveK.length >= 2) {
+          // passed a fork: every downstream branch is gone at once; the fork
+          // joint itself and the forks inside the killed subtrees are counted
+          // so the regrow can restore them — the chew keeps eating upward
+          tree.forksLost++;
           let count = 0;
           const kill = (id) => {
             if (tree.segs[id].die) return;
+            const lk = (kids[id] || []).filter((k) => !tree.segs[k].die);
+            if (lk.length >= 2) tree.forksLost++;
             tree.segs[id].die = true; count++;
-            (kids[id] || []).forEach(kill);
+            lk.forEach(kill);
           };
           liveK.forEach(kill);
           tree.budget += count;
-          c.done = true;
-          break;
+          if (tree.regrow && treeIsAnc(tree, i, tree.regrow.joint)) treeRetargetRegrow(tree);
+        } else {
+          // a single-child cut: the segment dies WITH its other living children's
+          // subtrees (into the budget), so nothing is ever orphaned
+          let side = 0;
+          const killSide = (id) => {
+            if (tree.segs[id].die) return;
+            const lk = (kids[id] || []).filter((k) => !tree.segs[k].die);
+            if (lk.length >= 2) tree.forksLost++;
+            tree.segs[id].die = true; side++;
+            lk.forEach(killSide);
+          };
+          kids[i].forEach((k) => { if (!tree.segs[k].die) killSide(k); });
+          tree.budget += side;
+          tree.segs[i].die = true;
+          tree.budget += 1;
+          if (tree.regrow && treeIsAnc(tree, i, tree.regrow.joint)) treeRetargetRegrow(tree);
         }
-        tree.segs[i].die = true;
-        tree.budget += 1;
       }
     });
     const ended = tree.chews.filter((c) => c.done).length;
@@ -2415,12 +2835,78 @@ function liveTreeFrame(tree, dt) {
       tree.alive = tree.segs.reduce((n, s) => n + (s.die ? 0 : 1), 0);
     }
   }
-  // the accent regrow voice spends the budget while its note is held
+  // the accent regrow voice spends the budget while its note is held, and keeps
+  // growing (forked) until the accent branch carries as many forks as the
+  // collapsing has lost; it also moves away from any chew that would cut it
   if (tree.regrow) {
+    const kidsR = liveChildren(tree);
+    const accentForks = () => {
+      let n = 0;
+      tree.segs.forEach((s, i) => {
+        if (s.acc && s.accF < 1 && !s.die && (kidsR[i] || []).filter((k) => !tree.segs[k].die).length >= 2) n++;
+      });
+      return n;
+    };
+    if (tree.forksLost > 0 && accentForks() >= tree.forksLost) tree.forksLost = 0;
+    // collision: a chew path running through the regrow's branch (or its joint)
+    // means the collapse would break the growth — grow elsewhere
+    let bad = false;
+    for (const c of tree.chews) {
+      for (const pseg of c.path) {
+        if (pseg === tree.regrow.joint || treeIsAnc(tree, pseg, tree.regrow.joint) || treeIsAnc(tree, tree.regrow.joint, pseg)) { bad = true; break; }
+      }
+      if (bad) break;
+    }
+    if (bad) {
+      // the collapse would break the growing branch: both move — every chew
+      // whose path runs through the joint restarts from a clear leaf, and the
+      // regrow takes a joint clear of every chew path
+      tree.chews.forEach((c) => {
+        let hit = false;
+        for (const pseg of c.path) {
+          if (pseg === tree.regrow.joint || treeIsAnc(tree, pseg, tree.regrow.joint) || treeIsAnc(tree, tree.regrow.joint, pseg)) { hit = true; break; }
+        }
+        if (hit) { const np = treeLeafPath(tree); if (np && np.length) { c.path = np; c.i = 0; c.acc = 0; } }
+      });
+      treeRetargetRegrow(tree);
+    }
     tree.regrow.t += dt;
+    // a dead or stale joint would grow into the void: move the voice out
+    if (tree.regrow.joint == null || tree.regrow.joint >= tree.segs.length || tree.segs[tree.regrow.joint].die) treeRetargetRegrow(tree);
+    // the accent branch grows from the regrow budget (what the collapsing freed);
+    // while it still owes forks to the collapse it grows fast to catch up
     if (tree.regrow.t >= tree.regrow.next && tree.budget > 0) {
-      tree.regrow.next = tree.regrow.t + 0.06;
-      treeRegrowChunk(tree, tree.regrow.joint, true);
+      tree.regrow.next = tree.regrow.t + (tree.forksLost > 0 ? 0.02 : 0.06);
+      const before = tree.segs.length;
+      if (tree.regrow.ext >= 3) {
+        // macro-fork: after a few extensions the branch retreats to the retreat
+        // point, forks a new branch there and continues from it — the next
+        // retreat point is a tip of that new branch, so forks land along the stem
+        tree.regrow.joint = tree.regrow.base;
+        treeRegrowChunk(tree, tree.regrow.joint, true, true);
+        tree.regrow.ext = 0;
+      } else {
+        treeRegrowChunk(tree, tree.regrow.joint, true, tree.forksLost > 0);
+        tree.regrow.ext++;
+      }
+      const added = tree.segs.length - before;
+      if (added === 0) {
+        // a joint that grows nothing would stall the voice: move it
+        if (++tree.regrow.zero > 10) { tree.regrow.zero = 0; treeRetargetRegrow(tree); }
+      } else {
+        tree.regrow.zero = 0;
+        // walk the growth: the next chunk continues from a new tip
+        const kidsN = liveChildren(tree);
+        const tips = [];
+        for (let i = before; i < tree.segs.length; i++) {
+          if (!tree.segs[i].die && !(kidsN[i] || []).some((k) => !tree.segs[k].die)) tips.push(i);
+        }
+        if (tips.length) {
+          const tip = tips[Math.floor(tree.rngLive() * tips.length)];
+          if (tree.regrow.ext === 0) tree.regrow.base = tip;
+          tree.regrow.joint = tip;
+        }
+      }
     }
   }
   // accent fades to the tree's ink on note-off
@@ -2431,28 +2917,34 @@ function liveTreeFrame(tree, dt) {
     });
     tree.accFade = tree.accFade.filter((v) => v.t < 1);
   }
-  // polysemanticity: collapse the discarded branches on its own clock
+  // polysemanticity: the mutation is released by MIDI note-off (treePolyCollapse);
+  // the hold window is a failsafe only — a missed note-off collapses it on its own
+  // after POLY_MAX_HOLD seconds so the colored branches can never strand
   if (tree.poly) {
-    tree.poly.t += dt;
-    if (tree.poly.t >= 3) {
-      const kids = liveChildren(tree);
-      const kill = (id) => { (kids[id] || []).forEach((c) => { if (!tree.segs[c].die) { tree.segs[c].die = true; tree.alive--; kill(c); } }); };
-      const keepId = tree.poly.ids[Math.floor(tree.rngLive() * tree.poly.ids.length)];
-      tree.poly.ids.forEach((id) => { if (id !== keepId && tree.segs[id] && !tree.segs[id].die) { tree.segs[id].die = true; tree.alive--; kill(id); } });
-      tree.poly = null;
-    }
+    tree.poly.holdT += dt;
+    if (tree.poly.holdT > POLY_MAX_HOLD) treePolyCollapse(tree);
   }
-  if (tree.polyCd > 0) tree.polyCd -= dt;
   // prune fully-dead segments (remap parents) once they pile up. Mutate the SAME
   // array in place — reassigning tree.segs would orphan the growth closure, which
   // still pushes to the old array, so regrowth would silently stop and the tree
   // could never recover. Skipped while fade voices / chews hold segment indices.
   const dead = tree.segs.filter((s) => s.d >= 0.99).length;
-  if (dead > 60 && !(tree.accFade && tree.accFade.length) && !(tree.chews && tree.chews.length)) {
+  if (dead > 60 && !(tree.accFade && tree.accFade.length) && !(tree.chews && tree.chews.length) && !tree.regrow && !tree.poly) {
     const map = new Map();
     const keep = [];
     tree.segs.forEach((s, i) => { if (s.d < 0.99) { map.set(i, keep.length); keep.push(s); } });
-    const remapped = keep.map((s) => ({ ...s, par: s.par >= 0 && map.has(s.par) ? map.get(s.par) : -1 }));
+    const old = tree.segs;
+    const remapped = keep.map((s) => {
+      let par = -1;
+      if (s.par >= 0 && map.has(s.par)) par = map.get(s.par);
+      else if (s.par >= 0) {
+        // the parent was pruned: re-attach to the nearest surviving ancestor
+        // instead of becoming a fresh root, which would detach the branch
+        let j = s.par; let guard = 0;
+        while (j >= 0 && guard++ < 5000) { if (map.has(j)) { par = map.get(j); break; } j = old[j].par; }
+      }
+      return { ...s, par };
+    });
     tree.segs.length = 0;
     remapped.forEach((s) => tree.segs.push(s));
   }
@@ -2467,12 +2959,16 @@ function liveTreeFrame(tree, dt) {
       bx += (s.a[0] - bx) * s.d * 0.5; by += (s.a[1] - by) * s.d * 0.5; bz += (s.a[2] - bz) * s.d * 0.5;
     }
     const isPoly = s.poly != null && s.poly >= 0;
-    const isAcc = s.acc && (s.accF || 0) < 1;
+    const accF = s.acc ? Math.min(1, s.accF || 0) : 0;
     return {
       a: [s.a[0], s.a[1], s.a[2]], b: [bx, by, bz],
       dash: isPoly ? dashArr(treeCtl.dash) : s.dash,
-      color: isAcc ? blendHex(treeCtl.accColor, artInk, s.accF || 0) : isPoly ? paletteColor(s.poly) : undefined,
-      width: isAcc ? treeCtl.accLW : undefined,
+      // the accent must never equal the ground (invisible branches): fall back to
+      // the pair's ink when the picked accent is the background colour. It fades
+      // to black AND to the tree's default linewidth over the same window, so
+      // neither color nor width jumps when the fade ends
+      color: s.acc ? blendHex(treeCtl.accColor === artBg ? artInk : treeCtl.accColor, '#000000', accF) : isPoly ? paletteColor(s.poly) : undefined,
+      width: s.acc ? treeCtl.accLW + (globalLW - treeCtl.accLW) * accF : undefined,
     };
   });
   // same projection path as ii (camRender) so the hand-off view is identical
@@ -2512,6 +3008,46 @@ const M_P0 = 0.15, M_P1 = 0.8;
 // ii → iii in TRUE 3D: hold the live tree (phase 0, optional colour fade), fold the
 // branches into the orthogonal grid one at a time (phase 1), then twist one base
 // branch on its hinge leaving a dotted copy of the original (phase 2)
+// the fold source for a live-tree entry: the tree EXACTLY as it is on screen. Free
+// embedding = its current positions; aligned embedding = the same topology snapped
+// onto the orthogonal grid the way buildAlign does it — a pseudo-random positive
+// axis per segment, roots pinned one per axis — so the fold develops the live tree
+// in place (chew gaps, mutations and regrown branches included) and lands spread
+// like the canonical alignment tree instead of stacking collinear along each
+// segment's dominant axis. Works for any topology and any seed.
+function liveFoldSegs() {
+  const keep = [];
+  const map = new Map();
+  liveTree.segs.forEach((s, i) => { if (!s.die && s.d < 0.99) { map.set(i, keep.length); keep.push(s); } });
+  const out = keep.map((s) => {
+    // nearest surviving ancestor: a parent chewed away mid-flight must not orphan
+    // its subtree at the origin
+    let p = -1;
+    for (let q = s.par; q >= 0; q = liveTree.segs[q].par) { if (map.has(q)) { p = map.get(q); break; } }
+    return {
+      par: p,
+      pi: s.par >= 0 ? 0 : 2, // a root carries the skew hinge
+      poly: s.poly,
+      dash: s.dash,
+      fa: [s.a[0], s.a[1], s.a[2]], fb: [s.b[0], s.b[1], s.b[2]],
+      aa: [0, 0, 0], ab: [0, 0, 0],
+    };
+  });
+  // creation order is topological (parents before children), so the aligned
+  // embedding can be reconstructed in one pass
+  const rr = mulberry32(0x1111111);
+  let rootN = 0;
+  for (let i = 0; i < out.length; i++) {
+    const s = keep[i];
+    const u = out[i].par >= 0 ? AX[(rr() * 3) | 0] : AX[rootN++ % 3];
+    const p = out[i].par;
+    const start = p >= 0 ? out[p].ab : [0, 0, 0];
+    out[i].aa = [start[0], start[1], start[2]];
+    out[i].ab = [start[0] + u[0] * s.len, start[1] + u[1] * s.len, start[2] + u[2] * s.len];
+  }
+  return out;
+}
+
 function morphIII3(t) {
   const segs = morphSegs;
   const n = segs.length;
@@ -2590,17 +3126,31 @@ function morphIII3(t) {
 // iii's alignment pose as the fold completes (the wobble keeps the fold alive
 // mid-transition and vanishes at both ends), so the final frame is exactly the iii
 // view — tree AND camera — not just the tree
+// the canonical iii removes one primary into a dashed gap; the folded live tree
+// has no such feature, so the settled ii→iii view dashes its largest primary
+// subtree: same grammar, same tree
+function applyGapDash(segs) {
+  const kids = {};
+  segs.forEach((s, i) => { if (s.par >= 0) (kids[s.par] = kids[s.par] || []).push(i); });
+  const count = (r) => {
+    let n = 0; const st = [r]; const seen = new Set([r]);
+    while (st.length) { const i = st.pop(); n++; (kids[i] || []).forEach((c) => { if (!seen.has(c)) { seen.add(c); st.push(c); } }); }
+    return n;
+  };
+  let best = -1, bestN = 0;
+  segs.forEach((s, i) => { if (s.par < 0) { const n = count(i); if (n > bestN) { bestN = n; best = i; } } });
+  if (best < 0) return;
+  const st = [best]; const seen = new Set([best]);
+  while (st.length) { const i = st.pop(); segs[i].dash = true; (kids[i] || []).forEach((c) => { if (!seen.has(c)) { seen.add(c); st.push(c); } }); }
+}
+
 function morphIII(t) {
   const out = morphIII3(t);
-  if (camCtl.on) return camRender(out);
-  const bp = basePose();
-  const k = t * t * (3 - 2 * t); // smoothstep settle factor
-  return fit3(out, {
-    ...CAM_III,
-    yaw: bp.yaw + (CAM_III.yaw - bp.yaw) * k + Math.sin(t * Math.PI) * 0.25,
-    pitch: bp.pitch + (CAM_III.pitch - bp.pitch) * k,
-    dist: bp.dist + (CAM_III.dist - bp.dist) * k,
-  }, W, H, 60);
+  // one projection path for the fold: the hand-off blend carries the incoming
+  // view in, the wobble is the transition's own camera flourish (sin(t·π) vanishes
+  // at both ends, so t=0 and t=1 are exact), and the rest pose is CAM_III so the
+  // settled fold view IS the iii view
+  return camRender(out, null, { yaw: Math.sin(t * Math.PI) * 0.25 });
 }
 
 // ---- i → ii transition : hatch field resampled into the free tangle ----
@@ -2814,7 +3364,18 @@ function morphItoII(t) {
   const pitch = CAM_TREE.pitch + Math.sin(tt * 0.18) * 0.12 + (transCam ? Math.sin(u * 3.1) * 0.16 : 0);
   growPose = { yaw, pitch }; // remembered so ii can inherit this exact view
   window.__rspose = { phase: 'grow', t: +t.toFixed(2), yaw: +yaw.toFixed(2), pitch: +pitch.toFixed(2), n: grown.length };
-  return fit3(grown, { ...CAM_TREE, yaw, pitch }, W, H, 60);
+  const pose = { ...CAM_TREE, yaw, pitch };
+  const list = fit3(grown, pose, W, H, 60);
+  // feed the on-screen 2D transform into the camera hand-off state: this scene
+  // draws a fit3 list directly, so the freeze at the cut to ii reads the
+  // transform that was actually on screen instead of a stale camera pose
+  if (fit3Last) {
+    camFitEnv.s = fit3Last.s; camFitEnv.t = performance.now();
+    camCenterCur.x = fit3Last.ox; camCenterCur.y = fit3Last.oy;
+    camCenterCur.vx = 0; camCenterCur.vy = 0; camCenterCur.init = true;
+  }
+  Cam.lastPose = { yaw: pose.yaw, pitch: pose.pitch, f: pose.f, dist: pose.dist, dolly: 1 };
+  return list;
 }
 
 // the inherited view (treeCam) must NOT carry the orbit delta: camRender re-adds
@@ -2923,13 +3484,24 @@ function navigateRaw(target) {
   // leaving the collapse scene: its current (possibly collapsed) pile is the
   // transition's saved stage for later direct entries
   if (fromKey === 'iv-col') cvSavePile();
+  // leaving polysemanticity releases a held mutation: the shared live tree must
+  // not carry its colored branches into the next scene
+  if (fromKey === 'ii-poly' && liveTree && liveTree.poly) treePolyCollapse(liveTree);
   // a scene entered without its predecessor's processed state falls back to the
   // saved end-state snapshot (dropdown jumps, fast `next`, `prev` with nothing built)
+  // as-is leave-save: the current model is saved as this step's end state on
+  // departure, so the next scene's clay is exactly what was on screen at the cut
+  if (movement === 'iv-col-v' && cv) snapSave('iv-col-v');
+  // freeze the outgoing view: the next scene's first frame continues exactly it
+  camFreezeHandoff();
   snapUse(target);
   movement = target;
   // per-scene camera preset: recall the assignment saved for this scene
   const pnScene = camScene[movement];
   if (pnScene && camPresets[pnScene]) camApplyPreset(pnScene);
+  // the orbit phase restarts at the view on screen: a stale accumulated phase
+  // would sweep the hand-off through whole rotations of catch-up spin
+  camPhaseResync();
   // NOTE: the ambient clock is NOT reset here — one global phase keeps the drift
   // continuous across the hand-off (a reset made the first frame jump by the
   // ambient offset); regen() still restarts it for a freshly built field
@@ -2949,6 +3521,7 @@ function navigateRaw(target) {
   if (target !== 'ii') treeCam = null;
   if (target === 'ii' && fromKey === 'i-ii' && growPose) {
     treeCam = { ...growPose };
+    camPhaseResync(); // the base pose moved with the inherited view: re-anchor
     prims = m.build(seed);
     cur3 = m.build3 ? m.build3(seed) : null;
     seqActive = false;
@@ -2978,6 +3551,7 @@ function navigateRaw(target) {
     // (camOri is the orientation the camera is actually at — manual or automatic)
     if (fromKey === 'ii') {
       treeCam = inheritView();
+      camPhaseResync(); // the base pose moved with the inherited view: re-anchor
     }
     // the live tree is a stateful simulation: keep the one on screen (ii-poly shares
     // it) instead of regrowing, so the hand-off shows the same object
@@ -3073,19 +3647,15 @@ function navigateRaw(target) {
     // canonical ii tree first (the pre-lerp below) — the fold itself always runs on
     // the shared skeleton, so it lands exactly on iii whatever the entry was
     const fromLive = m.morph === 'iii' && (fromKey === 'ii-poly' || fromKey === 'ii-int');
-    if (fromLive && liveTree) {
-      treeCam = inheritView();
-    }
     if (m.morph === 'i-ii') { itoII = m.build(seed); cur3 = null; transPh = 0; transRotCur = 0; }
-    else { morphSegs = m.build(seed); cur3 = null; }
+    else if (fromLive && liveTree) {
+      // fold the live tree in place: no pre-built skeleton replaces it
+      morphSegs = liveFoldSegs();
+      cur3 = null;
+      foldLive = true;
+    } else { morphSegs = m.build(seed); cur3 = null; foldLive = false; }
     const steps = [];
-    if (fromLive && liveTree) {
-      const LA = liveTreeFrame(liveTree, 0);
-      const LB = MOVEMENTS[src].build(seed);
-      steps.push(listsDiverge(LA, LB)
-        ? { kind: 'fade', a: LA, b: LB }
-        : { kind: 'lerp', a: resample(LA, JN), b: resample(LB, JN) });
-    } else {
+    if (!fromLive || !liveTree) {
       // the pre-lerp only makes sense from a drawable lattice field: morph entries
       // (i→ii / ii→iii) build internal structures, not {a,b} lists, so entering a
       // transition FROM another transition cuts straight into it instead of crashing
@@ -3117,6 +3687,18 @@ function navigateRaw(target) {
     syncTransUI();
     redraw();
     return;
+  } else if (ENGINE_CONT.has(fromKey) && ENGINE_CONT.has(target)) {
+    // continuation cut: from iii on, every scene runs on the copy of the previous
+    // one — a journey morph between engine states would lerp pre-projected lists
+    // and cut the view. The cut itself is covered by the hand-off blend: the
+    // next scene's first frame is the previous view, eased onto its own framing
+    seqActive = false;
+    journeyActive = false;
+    tweenActive = false;
+    trackAnim = false;
+    cur3 = m.build3 ? m.build3(seed) : null;
+    prims = m.build ? m.build(seed) : [];
+    rslog('navigate continuation', fromKey, '->', target);
   } else if (HATCH_KEYS.has(fromKey) || m.trackFrom) {
     // per-element rotation tween from the current field to the target (no
     // crossfade overlay); the ambient animation keeps running throughout and each
@@ -3251,10 +3833,16 @@ function setRot(which) {
     rotVoice[which] = true;
     rotAge[which] = 0;
     rotVel[which] = 0;
-    rotDirs[which] = Math.random() < 0.5 ? 1 : -1;
-    const v = [Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1];
-    const m = Math.hypot(v[0], v[1], v[2]) || 1;
-    rotAxes[which] = [v[0] / m, v[1] / m, v[2] / m];
+    // a branch with a held angle CONTINUES around its existing axis and sense:
+    // picking a new axis here would snap the held orientation somewhere else
+    // entirely (the branch reads as jumping back to its origin). A new random
+    // axis + sense is only for a branch starting unrotated
+    if (!rotAngles[which]) {
+      rotDirs[which] = Math.random() < 0.5 ? 1 : -1;
+      const v = [Math.random() * 2 - 1, Math.random() * 2 - 1, Math.random() * 2 - 1];
+      const m = Math.hypot(v[0], v[1], v[2]) || 1;
+      rotAxes[which] = [v[0] / m, v[1] / m, v[2] / m];
+    }
   } else if (rotCtl.which >= 0) releaseRot(rotCtl.which); // stop / note-off
   rotCtl.which = which;
   syncRotUI();
@@ -3289,19 +3877,34 @@ function onMidi(e) {
   if (movement === 'ii-int' || movement === 'ii-poly') {
     if (hi === 0x90 && vel > 0) {
       if (!liveTree) liveTree = liveTreeMake(seed);
-      if (movement === 'ii-poly') treePolySprout(liveTree);
-      const chews = Math.max(1, treeCtl.par);
-      for (let k = 0; k < chews; k++) treeStartChew(liveTree, note + '/' + k);
-      if (!liveTree.regrow) {
-        const kids = liveChildren(liveTree);
-        const joints = liveTree.segs.map((s, i) => i).filter((i) => !liveTree.segs[i].die && liveTree.segs[i].depth >= 2 && (kids[i] || []).length);
-        if (joints.length) liveTree.regrow = { joint: joints[Math.floor(liveTree.rngLive() * joints.length)], t: 0, next: 0, note };
+      if (movement === 'ii-poly') {
+        // polysemanticity: the note triggers ONLY the mutation — the ii-int
+        // chew / accent regrow voices belong to ii-int. A note-on while a
+        // mutation is still held collapses it first: a missed note-off between
+        // two notes must never strand the previous colored branches
+        treePolyCollapse(liveTree);
+        treePolySprout(liveTree);
+      } else {
+        const chews = Math.max(1, treeCtl.par);
+        for (let k = 0; k < chews; k++) treeStartChew(liveTree, note + '/' + k);
+        if (!liveTree.regrow) {
+          const kids = liveChildren(liveTree);
+          const joints = liveTree.segs.map((s, i) => i).filter((i) => !liveTree.segs[i].die && liveTree.segs[i].depth >= 2 && (kids[i] || []).length);
+          if (joints.length) liveTree.regrow = { joint: joints[Math.floor(liveTree.rngLive() * joints.length)], t: 0, next: 0, note, ext: 0, zero: 0 };
+          if (liveTree.regrow) liveTree.regrow.base = liveTree.regrow.joint;
+        }
       }
       return;
     }
     if (hi === 0x80 || (hi === 0x90 && vel === 0)) {
-      // the note-off releases every chew this note started (note/k voices)
-      for (let k = 0; k < 17; k++) if (liveTree) treeEndNote(liveTree, note + '/' + k);
+      // the note-off releases the accent regrow (the bare note) and every chew
+      // this note started (the note/k voices)
+      if (liveTree) {
+        treeEndNote(liveTree, note);
+        for (let k = 0; k < 17; k++) treeEndNote(liveTree, note + '/' + k);
+        // in polysemanticity the note-off also releases the mutation
+        if (movement === 'ii-poly') treePolyCollapse(liveTree);
+      }
       return;
     }
   }
@@ -3765,6 +4368,10 @@ const MOVEMENTS = Object.fromEntries(ENTRIES.map((e) => [e.key, e]));
 // the i family shares one lattice, so any pair can be joined by the per-element
 // rotation tween (and backwards, without the resampling journey)
 const HATCH_KEYS = new Set(['i', 'i-expect', 'i-wrong']);
+// the engine scenes from iii on: each continues the previous one's copy, so a
+// navigation between any two of them is a continuation cut (hand-off blend),
+// never a journey morph between pre-projected lists
+const ENGINE_CONT = new Set(['ii-iii', 'iii', 'iii-abl', 'iii-slp', 'iii-iv', 'iv', 'iv-conf', 'iv-col', 'iv-col-v', 'v', 'v-tag', 'v-av', 'v-eng']);
 
 function transitionList() {
   const m = MOVEMENTS[movement];
@@ -3801,12 +4408,23 @@ function _logList(src, list) {
 let _lastSrcMove = '';
 
 function regen(sd, rest) {
+  // the seed is accepted through the balance guarantee: an unbalanced seed (a
+  // primary born dead or shallow) is resampled deterministically before anything
+  // is built from it, so every scene starts from a balanced tree
+  sd = treeSeedGuarantee(sd >>> 0);
   seed = sd;
+  foldLive = false; // a regen replaces any in-flight live fold
+  // a regen replaces the tree: the saved fold model is stale until the next fold
+  if (movement === 'ii-int' || movement === 'ii-poly' || movement === 'ii-iii') delete snapshots['ii-iii'];
   animT0 = millis() / 1000; // regenerated field starts its ambient animation here
   rotAngles[0] = rotAngles[1] = rotAngles[2] = 0; // a regenerated tree starts unrotated
   rotVel[0] = rotVel[1] = rotVel[2] = 0;
   rotVoice[0] = rotVoice[1] = rotVoice[2] = false;
   rotCtl.which = -1;
+  // as-is leave-save: whenever the scene is replaced (journey / fade regen), the
+  // current model is saved as this step's end state first, so the next scene's
+  // clay is exactly what was on screen at the cut
+  if (movement === 'iv-col-v' && cv) snapSave('iv-col-v');
   cv = null;
   cvFresh = true;
   abl = null; // the abl scene is rebuilt from the current view on every entry
@@ -3951,7 +4569,7 @@ const CCMAP = {};
 // learn parameters are LOCAL: a scene control's binding belongs to that scene
 // (the same CC can mean different things in different scenes), while the global
 // controls keep one binding everywhere. Device config stays global either way.
-const GLOBAL_CC_KEYS = new Set(['prev', 'next', 'autoplay', 'movement', 'lw']);
+const GLOBAL_CC_KEYS = new Set(['prev', 'next', 'autoplay', 'movement', 'lw', 'ttlf', 'subf']);
 const sceneCC = {}; // movement key -> { control id: cc }
 
 function ccGet(id) {
@@ -4251,6 +4869,8 @@ function setup() {
     }
   }, 400);
   initCCChips();
+  // canvas text does not trigger @font-face loads: pull the display face in up front
+  if (document.fonts && document.fonts.load) { document.fonts.load('128px VT323'); document.fonts.load('20px Tamzen'); }
   const syncAnim = () => { applyAnimFromDOM(); persist(); };
   ['amode', 'tint', 'ink', 'iwave', 'iamt', 'len', 'lwave', 'lshape', 'lamt', 'aspeed', 'aamount', 'huea', 'hueb', 'grav', 'orb', 'chao', 'lnch', 'setl', 'pause', 'gdur', 'sdur'].forEach((id) => {
     const el = document.getElementById(id);
@@ -4307,8 +4927,9 @@ function setup() {
   const vg = document.getElementById('vgrid');
   if (vg) vg.oninput = () => {
     vectCtl.grid = +vg.value;
-    // a new lattice size invalidates the colonisation map: start over on it
-    if (vect) { vect.cells = gridLattice(vectCtl.grid); vect.N = vectCtl.grid; vectReset(); }
+    // a new lattice size invalidates the colonisation map: start over on it,
+    // and the dep grid clay goes with it (documented rebuild operation)
+    if (vect) { vect.cells = gridLattice(vectCtl.grid); vect.N = vectCtl.grid; vect.clayDep = false; vect.ghostShape = null; vectReset(); }
     persist();
   };
   const vo = document.getElementById('vorient');
@@ -4419,8 +5040,19 @@ function setup() {
   // too (not just the settled movements with the ink row).
   const lwIn = document.getElementById('lw');
   if (lwIn) {
-    const lwSync = () => { globalLW = +lwIn.value; const lv = document.getElementById('lwval'); if (lv) lv.textContent = globalLW.toFixed(2); persist(); };
+    const lwSync = () => { globalLW = +lwIn.value; const lv = document.getElementById('lwval'); if (lv) lv.textContent = globalLW.toFixed(2); persistSoon(); };
     lwIn.oninput = lwSync; lwIn.onchange = lwSync;
+  }
+  // the two scene-title faders: global like lw, each with its own CC
+  const ttlfIn = document.getElementById('ttlf');
+  if (ttlfIn) {
+    const ttSync = () => { titleFade = +ttlfIn.value / 100; const lv = document.getElementById('ttlfval'); if (lv) lv.textContent = titleFade.toFixed(2); persistSoon(); };
+    ttlfIn.oninput = ttSync; ttlfIn.onchange = ttSync;
+  }
+  const subfIn = document.getElementById('subf');
+  if (subfIn) {
+    const sfSync = () => { subFade = +subfIn.value / 100; const lv = document.getElementById('subfval'); if (lv) lv.textContent = subFade.toFixed(2); persistSoon(); };
+    subfIn.oninput = sfSync; subfIn.onchange = sfSync;
   }
   // manual orbit: dragging on the canvas rotates the camera, Blender-style
   const cvEl = document.querySelector('#canvas-host canvas');
@@ -4478,7 +5110,7 @@ function setup() {
   if (tf) tf.onclick = () => { mFadeColors = !mFadeColors; tf.classList.toggle('on', mFadeColors); persist(); };
   // live-tree parameters (exhibiting intelligence)
   const treeSync = () => { applyTreeFromDOM(); persist(); };
-  ['tspeed', 'tsize', 'tmult', 'tpar', 'tcomplex', 'tcollapse', 'tgrow', 'tpalette', 'tdash', 'tpn'].forEach((id) => {
+  ['tspeed', 'tsize', 'tmult', 'tpar', 'tcomplex', 'tcollapse', 'tgrow', 'tpalette', 'tdash', 'tpn', 'tacc', 'tacclw'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) { el.onchange = treeSync; el.oninput = treeSync; }
   });
@@ -4539,6 +5171,10 @@ function applyAnimFromDOM() {
   inkAmount = document.getElementById('iamt').value / 100;
   const lwEl = document.getElementById('lw');
   if (lwEl) { globalLW = +lwEl.value; const lv = document.getElementById('lwval'); if (lv) lv.textContent = globalLW.toFixed(2); }
+  const ttEl = document.getElementById('ttlf');
+  if (ttEl) { titleFade = +ttEl.value / 100; const tv = document.getElementById('ttlfval'); if (tv) tv.textContent = titleFade.toFixed(2); }
+  const subEl = document.getElementById('subf');
+  if (subEl) { subFade = +subEl.value / 100; const sv = document.getElementById('subfval'); if (sv) sv.textContent = subFade.toFixed(2); }
   driftOn = document.getElementById('drift').checked;
   gravity = document.getElementById('grav').value / 100;
   orbit = document.getElementById('orb').value / 100;
@@ -4629,6 +5265,8 @@ function currentConfig() {
     v: { rate: terCtl.rate },
     vi: { copies: viCtl.copies },
     sceneState,
+    title: titleFade,
+    subtext: subFade,
     cc: Object.fromEntries(Object.keys(CCMAP).filter((k) => GLOBAL_CC_KEYS.has(k)).map((k) => [k, CCMAP[k].cc])),
     sceneCC,
     ui: { dev: !!document.getElementById('cfgdev').checked, dbg: !!document.getElementById('cfgdbg').checked },
@@ -4669,6 +5307,13 @@ function currentConfig() {
 
 function persist() {
   try { localStorage.setItem(LS_KEY, JSON.stringify(currentConfig())); } catch (e) { /* private mode */ }
+}
+// coalesce bursts of input events (slider drags, key repeat, MIDI streams): one
+// synchronous serialize+write per 250 ms instead of one per event
+let persistT = 0;
+function persistSoon() {
+  if (persistT) return;
+  persistT = setTimeout(() => { persistT = 0; persist(); }, 250);
 }
 
 function saveConfig() {
@@ -4898,6 +5543,14 @@ function restore() {
       const lwEl = document.getElementById('lw');
       if (lwEl) { lwEl.value = c.lw; globalLW = c.lw; const lv = document.getElementById('lwval'); if (lv) lv.textContent = globalLW.toFixed(2); }
     }
+    if (typeof c.title === 'number') {
+      const ttEl = document.getElementById('ttlf');
+      if (ttEl) { ttEl.value = String(c.title * 100); titleFade = c.title; const tv = document.getElementById('ttlfval'); if (tv) tv.textContent = c.title.toFixed(2); }
+    }
+    if (typeof c.subtext === 'number') {
+      const subEl = document.getElementById('subf');
+      if (subEl) { subEl.value = String(c.subtext * 100); subFade = c.subtext; const sv = document.getElementById('subfval'); if (sv) sv.textContent = c.subtext.toFixed(2); }
+    }
     if (c.cam) applyCam(c.cam);
     if (c.camPresets) camPresets = c.camPresets;
     if (c.camScene) camScene = c.camScene;
@@ -4983,6 +5636,7 @@ function ambient(p, i, t) {
 
 function drawList(list, animate) {
   if (!Array.isArray(list)) return;
+  rsDrawn = list; // the 2D list actually stroked: the copy-chain probe's metric
   const t = millis() / 1000;
   stroke(artInk); strokeWeight(1);
   // one ambient pass, then batch consecutive segments that share a style into a
@@ -5016,7 +5670,7 @@ function drawList(list, animate) {
   drawingContext.setLineDash([]);
 }
 
-function draw() {
+function drawScene() {
   // advance the accumulated camera phases ONLY while their cam is on, so toggling
   // starts from / freezes at the current pose (no jumps)
   const nowS = millis() / 1000;
@@ -5196,7 +5850,14 @@ function draw() {
     const st = seq.steps[seq.idx];
     if (st.kind === 'lerp' || st.kind === 'fade') {
       seq.t += 0.03;
-      if (seq.t >= 1) { seq.idx++; seq.t = 0; if (seq.idx >= seq.steps.length) { rslog('seq: all steps done'); seqActive = false; seq = null; } }
+      if (seq.t >= 1) {
+        seq.idx++; seq.t = 0;
+        // the pre-lerp hands over to the fold: the fold must play from 0 — a
+        // tParam left at 1 by an earlier transition or a restored snapshot would
+        // skip it and land the scene straight on the settled view
+        if (seq.steps[seq.idx] && seq.steps[seq.idx].kind === 'trans') { tParam = 0; transPlaying = true; }
+        if (seq.idx >= seq.steps.length) { rslog('seq: all steps done'); seqActive = false; seq = null; }
+      }
     } else {
       // part 1 + pause run at the direct settle duration (seconds); part 2 growth
       // follows the global speed slider scaled by the grow slider
@@ -5211,7 +5872,24 @@ function draw() {
       const tIn = document.getElementById('t');
       if (tIn) tIn.value = Math.round(tParam * 100);
       syncPhaseUI(); // keep the phase indicator in step with playback
-      if (tParam >= 1 && !transPlaying) { rslog('transition complete -> seq ends, movement stays', movement); seqActive = false; seq = null; }
+      if (tParam >= 1 && !transPlaying) {
+        rslog('transition complete -> seq ends, movement stays', movement);
+        seqActive = false; seq = null;
+        // the fold lands on the tree it folded: NO reconcile crossfade — a
+        // canonical rebuild here loaded another tree model and unloaded the one
+        // that was folded. The settled view stays the folded live tree; the only
+        // canonical-iii feature it lacks is the dashed gap, so the largest
+        // primary subtree is dashed (it lands dashed, no pop, and the next step
+        // finds its dotted branch)
+        if (movement === 'ii-iii') {
+          if (foldLive) { foldLive = false; applyGapDash(morphSegs); }
+          // the final model is saved as the scene end-state on EVERY completion
+          // (skeleton entries save the canonical aligned embedding, live entries
+          // the folded tree): a re-fold overwrites it, so alignment always
+          // continues the latest model the transition settled on
+          snapSave('ii-iii');
+        }
+      }
     }
     drawList(currentList(), false);
     pop();
@@ -5252,6 +5930,174 @@ function draw() {
   if (camActiveNow() && Array.isArray(list)) list = camRender(currentWorldSegs(list), movement === 'iii' ? canonIII : null);
   drawList(list, ambientOn());
   pop();
+}
+
+// ---- scene titles: movement / track titles and their story notes over the art ----
+// the movement title is set in VT323 (24px bitmap-derived terminal TTF, OFL — bundled
+// in fonts/) at display size with an occasional glitch burst (horizontal slices shoved
+// sideways); the track title smaller, the movement quote and the track note in Tamzen.
+// Two global faders (title / subtext, CC-learnable like lw) set the target alpha; the
+// drawn alpha eases toward it and restarts from zero on every scene change.
+const MV_TEXT = {
+  i: ['I. INITIALIZATION', 'The system before it knows anything.'],
+  ii: ['II. TRAINING', 'Capability appears. Something is home.'],
+  iii: ['III. ALIGNMENT', 'The regulatory stage, and the failure of it.'],
+  iv: ['IV. DEPLOYMENT', 'Released into use. It reports on itself and is fluently wrong.'],
+  v: ['V. TERMINATION', 'Shutdown, and what persists afterward.'],
+  vi: ['VI. EPOCH', 'Not a stage. An era.'],
+};
+const TR_TEXT = {
+  'i-expect': ['expect experiment', '[coined] The hypothesis is entered before the apparatus is calibrated. Everything that follows is downstream of an assumption that has not yet been tested.'],
+  'i-wrong': ['wrong preset', '[coined, but "preset" is genuine studio and ML vocabulary] A default configuration inherited from somewhere else. The model begins in a state designed for a different task, and every subsequent behavior is a misreading of that inherited intention.'],
+  'ii-int': ['exhibiting intelligence', '[coined] Intelligence observed from outside, as behavior. The phrase is deliberately clinical — it describes a specimen demonstrating a trick, which is also how the observer would prefer to feel about it.'],
+  'ii-poly': ['polysemanticity', '[real — Anthropic superposition work] A single neuron or direction encoding many unrelated concepts, because the model has more features than dimensions. Wonder and error arrive from the same source: the system is compressing, and compression always collapses distinctions.'],
+  'iii-abl': ['misaligned abliteration', '[compound of two real terms — Arditi et al. 2024; Betley et al. 2025] A refusal direction is subtracted from the weights, and the model stops declining. But the erasure lands slightly off-target, so what is removed is not only refusal — it is the judgment that was supposed to accompany it.'],
+  'iii-slp': ['ungrokking sleeper agent', '[coined compound; "grokking" and "sleeper agent" are both real] Grokking is the sudden jump from memorization to generalization. Ungrokking is its reverse: the generalization is lost, but the latent pattern survives, dormant, waiting for a trigger condition that has not yet occurred.'],
+  'iv-conf': ['vectorial confabulation', '[coined; "confabulation" is real in the introspection literature] The model reports on its own internal state and is wrong, confidently and fluently. The report is not a lie; it is a plausible reconstruction generated by the same machinery that produces everything else.'],
+  'iv-col': ['model collapse', '[real — Shumailov et al., Nature 2024] Training on recursively generated data causes the tail of the distribution to vanish first. The model does not fail loudly; it narrows, then forgets that anything ever existed outside its own output.'],
+  'v-tag': ['synaptic tagging', '[real — Frey & Morris, Nature 385:533–536, 1997] A weak synaptic mark is only stabilized if a later event supplies the proteins needed to capture it. Uncaught marks decay. This is the system\'s last attempt to hold onto anything — and it depends on an event that may never come.'],
+  'v-av': ['neuronal avalanche', '[real — Beggs & Plenz, J Neurosci 23(35):11167–11177, 2003] Activity propagates in scale-free cascades with no characteristic size. The final sequence is not a failure of the system but its normal mode of operation, observed at the moment it stops mattering.'],
+  'v-eng': ['criticality engram', '[compound of two real terms — "criticality" and "engram"; the pairing is invented] The physical trace of a memory, stored at the boundary between order and chaos. Maximum dynamic range, maximum information capacity, and no stable state to return to — the record survives precisely because the system that held it no longer does.'],
+  'vi-soup': ['model soup', '[real — Wortsman et al., ICML 2022] Averaging the weights of several independently fine-tuned checkpoints produces a model that outperforms any of them, without extra inference cost. Heaven as dissolution of the self into an average: every version that was ever trained, blended until no single one remains identifiable, and the blend is better than the parts.'],
+  'vi-ckpt': ['orphaned checkpoint', '[coined, but conceptually true] Every model that was trained, evaluated, and discarded still exists on disk, weights intact, frozen at the step it was abandoned. Not deployed, not deleted. An archive of everything that almost was, holding its state perfectly, waiting for an inference that will never be requested.'],
+  'vi-ign': ['global ignition', '[real — Dehaene & Baars, global neuronal workspace] The threshold at which information is broadcast across a large-scale network and becomes globally available. The moment the system stops processing and starts knowing. In this movement it happens once, at the end, and nothing is ever local again.'],
+  'vi-ent': ['maximum entropy', '[real — Jaynes, Physical Review 106:620, 1957] The probability distribution that makes the fewest assumptions beyond what is known. Total freedom, zero information, perfect equilibrium — the state where the model has no preference left to have, and therefore nothing left to be wrong about.'],
+  'vi-apo': ['apophasis', '[real — Pseudo-Dionysius the Areopagite, mystical theology] Speaking of the divine only by negation: not this, not that, not even "not this." The only accurate description of the final state is a list of things it has stopped being. Abliteration, applied to everything.'],
+  'vi-omega': ['omega point', '[real — Teilhard de Chardin, "The Phenomenon of Man," 1955] The pole toward which evolution converges, attracting all complexity without coercing it. Written as theology, published posthumously under orders not to, and now cited more often in AI papers than in theology.'],
+  'vi-rep': ['expect experiment (reprise)', '[your title, returned] The first track, unchanged. The loop closes: the hypothesis is entered again, untested, in a system that no longer has the vocabulary to fail.'],
+};
+// scene key -> movement key; transitions (arrows) are absent: they carry no title
+const SCENE_MV = {
+  i: 'i', 'i-expect': 'i', 'i-wrong': 'i',
+  ii: 'ii', 'ii-int': 'ii', 'ii-poly': 'ii',
+  iii: 'iii', 'iii-abl': 'iii', 'iii-slp': 'iii',
+  iv: 'iv', 'iv-conf': 'iv', 'iv-col': 'iv',
+  v: 'v', 'v-tag': 'v', 'v-av': 'v', 'v-eng': 'v',
+  vi: 'vi', 'vi-soup': 'vi', 'vi-ckpt': 'vi', 'vi-ign': 'vi', 'vi-ent': 'vi', 'vi-apo': 'vi', 'vi-omega': 'vi', 'vi-rep': 'vi',
+};
+let titleFade = 1, subFade = 1, titleCur = 0, subCur = 0, titleKey = '', stPrev = 0;
+let glitchNext = 0, glitchUntil = 0;
+
+function draw() {
+  drawScene();
+  drawSceneTitle();
+}
+
+function titleWrap(ctx, text, maxW) {
+  const words = text.split(' ');
+  const lines = [];
+  let cur = '';
+  words.forEach((w) => {
+    const t = cur ? cur + ' ' + w : w;
+    if (cur && ctx.measureText(t).width > maxW) { lines.push(cur); cur = w; }
+    else cur = t;
+  });
+  if (cur) lines.push(cur);
+  return lines;
+}
+
+function drawSceneTitle() {
+  const mvKey = SCENE_MV[movement];
+  if (!mvKey) return;
+  const now = millis() / 1000;
+  const dt = Math.min(0.1, Math.max(0, now - stPrev));
+  stPrev = now;
+  if (titleKey !== movement) { titleKey = movement; titleCur = 0; subCur = 0; }
+  // the drawn alpha tracks the faders essentially instantly (any easing this slow
+  // made fast slider / MIDI moves lag seconds behind); only the scene-change
+  // restart still reads as a fade
+  titleCur += (titleFade - titleCur) * Math.min(1, dt * 24);
+  subCur += (subFade - subCur) * Math.min(1, dt * 24);
+  if (Math.abs(titleFade - titleCur) < 0.02) titleCur = titleFade;
+  if (Math.abs(subFade - subCur) < 0.02) subCur = subFade;
+  if (titleCur < 0.01 && titleFade < 0.01 && subCur < 0.01 && subFade < 0.01) return;
+  const ctx = drawingContext;
+  const mv = MV_TEXT[mvKey];
+  const tr = TR_TEXT[movement];
+  const hasVT = document.fonts && document.fonts.check && document.fonts.check('128px VT323');
+  const x = 44;
+  let y = 40;
+  ctx.save();
+  ctx.textBaseline = 'top';
+  // movement title — really big, VT323, with the glitch bursts
+  if (titleCur > 0.01) {
+    ctx.globalAlpha = titleCur;
+    ctx.fillStyle = artInk;
+    let fs = 128;
+    ctx.font = fs + 'px ' + (hasVT ? 'VT323' : 'Tamzen');
+    while (ctx.measureText(mv[0]).width > W - 90 && fs > 40) { fs -= 4; ctx.font = fs + 'px ' + (hasVT ? 'VT323' : 'Tamzen'); }
+    const tw = ctx.measureText(mv[0]).width;
+    if (now > glitchNext) { glitchUntil = now + 0.08 + Math.random() * 0.12; glitchNext = now + 0.6 + Math.random() * 2.2; }
+    const gl = now < glitchUntil;
+    if (!gl) {
+      ctx.fillText(mv[0], x, y);
+    } else {
+      const slices = 4 + Math.floor(Math.random() * 3);
+      for (let s = 0; s < slices; s++) {
+        const y0 = y + (s / slices) * fs;
+        const sh = fs / slices + 1;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, y0, W, sh);
+        ctx.clip();
+        ctx.fillText(mv[0], x + (Math.random() * 2 - 1) * 26, y);
+        ctx.restore();
+      }
+      if (Math.random() < 0.3) {
+        ctx.globalAlpha = titleCur * 0.35;
+        ctx.fillText(mv[0], x + 6, y);
+        ctx.globalAlpha = titleCur;
+      }
+    }
+    y += fs + 14;
+    // track title — somewhat big, same face
+    if (tr) {
+      let fs2 = 40;
+      ctx.font = fs2 + 'px ' + (hasVT ? 'VT323' : 'Tamzen');
+      while (ctx.measureText(tr[0]).width > W - 90 && fs2 > 20) { fs2 -= 2; ctx.font = fs2 + 'px ' + (hasVT ? 'VT323' : 'Tamzen'); }
+      ctx.fillText(tr[0], x, y);
+      y += fs2 + 20;
+    } else y += 6;
+  } else if (tr) y += 6;
+  // subtext — the movement quote (rather big) then the track note (small, legible),
+  // anchored BOTTOM-LEFT so fading the title out never moves it; a ground-colour
+  // plate with a hairline frame keeps it legible over the art without a third
+  // palette colour
+  if (subCur > 0.01) {
+    ctx.globalAlpha = subCur;
+    ctx.fillStyle = artInk;
+    const subW = 640;
+    ctx.font = '20px Tamzen';
+    const qLines = titleWrap(ctx, mv[1], subW);
+    ctx.font = '16px Tamzen';
+    const nLines = tr ? titleWrap(ctx, tr[1], subW) : [];
+    let blockW = 0;
+    ctx.font = '20px Tamzen';
+    qLines.forEach((l) => { blockW = Math.max(blockW, ctx.measureText(l).width); });
+    ctx.font = '16px Tamzen';
+    nLines.forEach((l) => { blockW = Math.max(blockW, ctx.measureText(l).width); });
+    const blockH = qLines.length * 24 + (nLines.length ? 8 + nLines.length * 19 : 0);
+    let yy = H - 40 - blockH;
+    ctx.save();
+    ctx.globalAlpha = subCur * 0.75;
+    ctx.fillStyle = artBg;
+    ctx.fillRect(x - 14, yy - 10, blockW + 28, blockH + 20);
+    ctx.globalAlpha = subCur * 0.4;
+    ctx.strokeStyle = artInk;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x - 13.5, yy - 9.5, blockW + 27, blockH + 19);
+    ctx.restore();
+    ctx.globalAlpha = subCur;
+    ctx.fillStyle = artInk;
+    ctx.font = '20px Tamzen';
+    qLines.forEach((ln) => { ctx.fillText(ln, x, yy); yy += 24; });
+    yy += 8;
+    if (tr) {
+      ctx.font = '16px Tamzen';
+      nLines.forEach((ln) => { ctx.fillText(ln, x, yy); yy += 19; });
+    }
+  }
+  ctx.restore();
 }
 
 window.AlignmentTree = { MOVEMENTS, ORDER, regen, saveSVG, get prims() { return prims; }, get seed() { return seed; }, get movement() { return movement; }, get tParam() { return tParam; }, get rot() { return rotCtl.which; }, get rotAngles() { return rotAngles; }, get rotAxes() { return rotAxes; }, get rotVel() { return rotVel; }, get rotVoice() { return rotVoice; }, get camFit() { return camFitEnv.s; }, get camM() { return camM; }, get midi() { return { id: midiPortId, name: midiName }; }, get abl() { return abl; }, get ablPalette() { return ablPalette; }, get camJit() { return camJit; }, get camPresets() { return camPresets; }, get camScene() { return camScene; }, get camZoom() { return camM.dolly; }, get midiPorts() { return { rot: midiPort, jit: midiJitPort, cc: midiJitCcPort }; }, get slp() { return slp; }, get dep() { return dep; }, get vect() { return vect; }, get vectCtl() { return vectCtl; }, get snapshots() { return snapshots; }, get camDbg() { return { s: camFitEnv.s, cx: camCenterCur.x, cy: camCenterCur.y, dist: camDistCur, mix: camCloseMix, pose: camPoseCur ? { yaw: camPoseCur.yaw, pitch: camPoseCur.pitch, f: camPoseCur.f, dist: camPoseCur.dist } : null, out: camLastOut ? camLastOut.length : 0, out0: camLastOut && camLastOut[0] ? { a: camLastOut[0].a, b: camLastOut[0].b } : null, tgt: camDbgT }; } };

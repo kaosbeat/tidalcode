@@ -116,7 +116,7 @@
   <div id="transplay" style="display:none">
     <div class="grp">
       <span class="glabel">play</span>
-      <label>t <input id="t" class="scctl" type="range" min="0" max="100" value="0"></label>
+      <label>t <input id="t" class="cconly" type="range" min="0" max="100" value="0"></label>
       <button id="play">play</button>
     </div>
   </div>
@@ -312,6 +312,15 @@
       <span id="lwval" title="current global stroke width">1.00</span>
     </div>
   </div>
+  <div id="titlegrp">
+    <div class="grp">
+      <span class="glabel">scene titles · global</span>
+      <label>title <input id="ttlf" type="range" min="0" max="100" value="100" class="cconly"></label>
+      <span id="ttlfval" title="current title fade">1.00</span>
+      <label>subtext <input id="subf" type="range" min="0" max="100" value="100" class="cconly"></label>
+      <span id="subfval" title="current subtext fade">1.00</span>
+    </div>
+  </div>
   <div id="camgrp">
     <div class="grp">
       <span class="glabel">camera state · this scene</span>
@@ -381,6 +390,7 @@
         <select id="ccamframe">
           <option value="wide" selected>wide · fit everything</option>
           <option value="close">close · follow the target</option>
+          <option value="wider">wider · static distance</option>
         </select>
       </label>
       <label>speed <input id="ccamspeed" type="range" min="0" max="200" value="30"></label>

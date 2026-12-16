@@ -69,7 +69,14 @@ identical formula and seed, so the static figure and the live sketch match.
   `writeFileSync` calls at the bottom.
 - **Seeded RNG only.** `mulberry32(seed)`. Never `Math.random` inside a builder —
   the same seed must always reproduce the same image. (p5's *regen* button may
-  pick a new random seed, but drawing stays seed-deterministic.)
+  pick a new random seed, but drawing stays seed-deterministic.) Seeds are
+  accepted through a **balance guarantee**: `treeSeedValid` requires at least
+  three primaries, each holding `TREE_MIN_N` (100) segments or more and a depth
+  within `TREE_DEPTH_GAP` (3) of the deepest one (max depth 8 → min depth 5
+  style balance); `regen` resamples an invalid seed deterministically (LCG
+  walk), so default, typed and random seeds all arrive balanced and the balance
+  carries into ii-int / ii-poly / alignment. `liveTreeMake` records the
+  per-tree floors (`tree.floorN` / `tree.floorD`) that the chew guard uses.
 - **Virtual canvas `1000 × 1000` (square).** All geometry lives in this space; a bbox-fit
   helper centers/scales a figure into a target box (`ALG.render`, `fit3`).
 - **Primitives are plain objects:** `{ a:[x,y], b:[x,y], dash?:bool }` (plus
@@ -91,10 +98,14 @@ identical formula and seed, so the static figure and the live sketch match.
 - **State lives in module-level `let`s** (`seed`, `movement`, `prims`, `tParam`,
   `playing`, …); `regen(seed)` rebuilds, `draw()` renders, `saveSVG()` exports.
 - **Camera targets & framing modes.** `camCtl.frame` selects **wide** (fit the whole
-  content, re-centre on it with a decel/accel spring) or **close** (rest the camera
-  at ~6× the target radius, scale so the subject's radius spans ~80 % of the view —
-  from the REST distance, so the manual wheel still zooms — and follow the target
-  with a stiffened centre spring). Targets are per scene (`camTargetWorld`,
+   content, re-centre on it with a decel/accel spring), **close** (rest the camera
+   at ~6× the target radius, scale so the subject's radius spans ~80 % of the view —
+   from the REST distance, so the manual wheel still zooms — and follow the target
+   with a stiffened centre spring) or **wider** (a static distant view: the fit scale
+   pulled back by `CAM_WIDER_SCALE` and the rest distance multiplied by
+   `CAM_WIDER_DIST`, centred on the content, with the automatic motion delta zeroed —
+   the camera neither moves nor shakes; manual gestures stay available). Targets are
+   per scene (`camTargetWorld`,
   assignments agreed with the user): sleeper scene → the sleeper; deployment → the
   highlighted copy, else the sleeper's cell; confabulation → the current
   confabulated tree; abliteration → the moving parts; iii → the rotating branch; the
@@ -102,18 +113,49 @@ identical formula and seed, so the static figure and the live sketch match.
   scenes where far context would sit behind the camera plane at close range (the
   confabulation lattice), that context fades out via `camCloseMix`. The screen
   centre is a critically damped spring (`camCenterCur`), so retargeting decelerates
-  then accelerates — no jerking; the fit envelope eases the scale in both modes.
-- **Phase end-state snapshots.** Scenes that continue their predecessor's state
-  (`slp` copies `abl`, `dep` copies `slp`, `conf` copies `dep`) auto-save a deep
-  clone of that state the moment the scene completes (`snapSave`: last graft detach
-  for abl, settle for slp, grid fill for deployment), and the config overlay's **save
-  state** button saves the current scene's state on demand. Snapshots live in
-  `snapshots` (localStorage via `persist`, exported / imported with save / load
-  json). `navigate()` runs `snapUse(target)` before anything else: when the target's
-  prerequisite state is missing or unfinished and a snapshot exists, the deep-cloned
-  snapshot is restored (dep at `t = 1`, slp settled) — so dropdown jumps, a fast
-  `next` before the triggers arrived, or `prev` with nothing built never show an
-  unprocessed state.
+   then accelerates — no jerking; the fit envelope eases the scale in both modes.
+- **Camera hand-off — one shot, no cuts.** `camFreezeHandoff()` runs on every
+  `navigateRaw`: the outgoing effective pose (`Cam.lastPose`), fit scale
+  (`camFitEnv.s`) and screen centre (`camCenterCur`) freeze into `Cam.handoff`, and
+  `camRender` blends pose / focal / distance / scale / centre from that frozen view
+  onto the scene's own rest values over `CAM_HANDOFF` (1.1 s, smoothstep) while the
+  new scene's animation delta fades in on the same curve (`Cam.influence`) — the
+  previous camera position is erased while the new movement fades in. The morph
+  scene rides the same path (`morphIII` = `camRender` plus a sin(t·π) wobble as an
+  extra pose delta, vanishing at both ends) and `ii-iii` rests on `CAM_III`, so the
+  settled fold view IS the iii view. Navigation between engine scenes (`ENGINE_CONT`:
+  ii-iii … v-eng) is a continuation cut — no journey morph between pre-projected
+  lists — the cut frame is covered by the hand-off blend; the i-family journey is
+  unchanged. Gate instrumentation: `rsDrawn` (the last stroked list) and `fit3Last`
+  (fit3's last 2D transform, fed into the hand-off state by the i→ii morph, which
+  draws a fit3 list directly).
+- **Phase end-state snapshots — the copy chain.** Every scene that continues its
+  predecessor's state saves that state as an end state and the next scene places an
+  intact copy as its clay before running its own operations: `slp` copies `abl`,
+  `dep` copies `slp`, `conf` places `dep`'s end grid as its ghost lattice
+  (`vect.clayDep` / `vect.ghostShape`; the grid slider is the documented rebuild op
+  and drops the clay), `iv-col-v` copies the live collapsed pile, and `v` continues
+  the cv end state (`cvClayPieces`: the live cv model first — the as-is copy at the
+  cut — the saved snapshot only for a direct entry; the pieces carry no topology so
+  the cascade graph is rebuilt from endpoint adjacency, the documented operation
+  that makes the copy runnable). Saves happen on completion (`snapSave`: last graft
+  detach for abl, settle for slp, grid fill for deployment, fold completion for
+  ii-iii — saved on **every** completion, skeleton entries included, since a re-fold
+  overwrites it) and, for iv-col-v, as-is on departure (`navigateRaw` leave-save, so
+  the next scene's clay is exactly what was on screen at the cut). The v family
+  carries its `ter` state across mode changes (`terSegs` re-inits only on seed
+  change), so cascades / tags / captured marks survive each `next`. The thinning
+  stops at the gone-share threshold: `cvBreakOne` is gated to phase 0, so triggers
+  after the threshold delete nothing. Snapshots live in `snapshots` (localStorage
+  via `persist`, exported / imported with save / load json). `navigate()` runs
+  `snapUse(target)` before anything else: when the target's prerequisite state is
+  missing or unfinished and a snapshot exists, the deep-cloned snapshot is restored
+  (dep at `t = 1`, slp settled) — so dropdown jumps, a fast `next` before the
+  triggers arrived, or `prev` with nothing built never show an unprocessed state.
+  `snapPrereq` rows: iii-slp←iii-abl, iii-iv/iv←iii-slp, iv-conf←iv, v←iv-col-v.
+  `redesign/p5/probe-copychain.mjs` is the gate: it walks ORDER i → v-eng and
+  asserts, per adjacent pair, that the next scene's clay is an intact copy of the
+  previous end state and that the first frame continues the previous view.
 - **Expose for reuse.** `window.AlignmentTree = { MOVEMENTS, ORDER, regen,
   saveSVG, … }` so other sketches can drive it.
 - Same primitive shape `{a,b,dash,dot}` and same square 1000×1000 space as the generator.
@@ -153,6 +195,21 @@ identical formula and seed, so the static figure and the live sketch match.
   pair** (`artBg` / `artInk`, `ART_PALETTES`): the live sketch and its SVG export
   draw in the palette's ink/ground, so the palette restyles the graphics too; the
   static print source stays black on white.
+- **Scene titles.** `draw()` wraps `drawScene()` (the old body) and calls
+  `drawSceneTitle()`: `MV_TEXT` / `TR_TEXT` / `SCENE_MV` carry the movement titles,
+  quotes and the track titles + provenance notes verbatim from
+  `VISUAL-LANGUAGE.md` (transitions are absent from the map → no overlay). The
+  movement title is set in VT323 (`fonts/VT323-Regular.ttf`, OFL — `@font-face` plus
+  an explicit `document.fonts.load`, because canvas text never triggers a font load)
+  at a size auto-fitted to the canvas width, with glitch bursts (clipped horizontal
+  slices shoved sideways plus an occasional ghost copy);   the track title is smaller on
+  the same face, the quote and the note in Tamzen word-wrapped (at 640 px) on a
+  ground-coloured plate (`artBg` at 75 % alpha) with a 1 px ink hairline frame —
+  legible over the art without adding a third palette colour — anchored bottom-left
+  (`H - 40 - blockH`) so the title's fade never moves the subtext. `titleFade` /
+  `subFade` are global targets — dock faders `#ttlf` / `#subf` (`.cconly`, listed in
+  `GLOBAL_CC_KEYS` like `lw`, persisted as `title` / `subtext`) — and the drawn alphas
+  ease toward them, restarting from zero on every scene change (`titleKey`).
 - **Per-scene control state.** Every dock control tagged `.scctl` carries the scene
   it belongs to: leaving a scene stores its values, entering restores them (by
   dispatching the events, so the existing handlers apply them and persist). `.cconly`
@@ -264,27 +321,74 @@ contracted extent iv→v→vi.
   lengths as iii, but every branch points wherever it grew (free, jittered
   directions) — organic, unaligned.
 - **ii-int · exhibiting intelligence** — a LIVE 3D tree driven **entirely by MIDI
-  note-ons** (no timer auto-fire): a note-on starts `treeCtl.par` **chew voices**
-  (`treeStartChew`) at leaf branches above the retreat depth floor; each chew
-  deletes segments inward at `speed/10` per second and, when it deletes a segment
-  that is a fork, kills every downstream branch at once into `tree.budget` (the
-  fork is gone, so forks stay countable). While the note is held, an **accent
-  regrow voice** (`tree.regrow`) spends that budget at another joint in the accent
-  colour/width (`treeCtl.accColor` / `accLW`, tagged `seg.acc`); note-off
-  (`treeEndNote`) stops the chews, fades the accent to the ink over 1.5 s and
-  spends the leftover budget in ink, then `treeTopUpForks` restores the fork count
-  to its make-time reference (`tree.forksRef`) with the paired prune so alive stays
-  at target. `liveTreeFrame` advances chews / regrow / fades / the poly collapse on
+  notes** (no timer auto-fire): a note-on starts `treeCtl.par` **chew voices**
+  (`treeStartChew`, tagged `note/k`) at leaf branches above the retreat depth
+  floor; each chew deletes segments inward at `speed/40` per second. A chew
+  **passes through forks**: every downstream branch is gone at once into
+  `tree.budget`, the fork joint itself and the forks inside the killed subtrees
+  are counted into `tree.forksLost`, and the chew keeps eating upward; a
+  single-child cut kills the segment **with its other living children's
+   subtrees** (into the budget), so nothing is ever orphaned. Chew paths **stop
+   above the root** (depth 0 is never deleted) and **stop at the balance floors**:
+   `treeChewFloorOk` simulates each deletion and ends the voice when it would drop
+   its primary below `tree.floorN` / `tree.floorD`, so complete destruction never
+   leaves a stub branch for the alignment phase — a chewed primary stays a tree in
+   its own right. While the note is held, an
+  **accent regrow voice** (`tree.regrow`) spends that budget at another joint in
+  the accent colour/width (`treeCtl.accColor` / `accLW`, tagged `seg.acc`),
+  growing fast (0.02 s/chunk) and **forked** while it still owes forks to the
+  collapse, then plain growth at the normal pace (0.06 s) once caught up
+  (`tree.forksLost` resets), so draining the budget never pushes the fork count
+  up. Each chunk never exceeds the remaining budget (a regrow can never push
+  alive past target) and **walks**: the next chunk continues from a new tip;
+  after 3 extensions (`tree.regrow.ext`) the voice **retreats to the retreat
+  point, forks a new branch there and continues from it** (the next retreat
+  point is a tip of that new branch), so the accent reads as a branching stem
+  instead of one long whip with micro-forks. The chew guard
+  (`treeWouldCutAccent`) skips / re-paths any deletion that would cut the accent
+  line off from the root — the regrow joint *or any living accent segment* below
+  it — killing the accent's base would otherwise detach the whole branch; the
+  dead-segment remap re-attaches children of pruned parents to the nearest
+  surviving ancestor instead of a fresh root; and a regrow voice whose joint dies
+  or grows nothing for 10 chunks retargets (`treeRetargetRegrow`), so growth can
+  never stall on a stale joint. `growFrom`
+  creates a joint's children before recursing into them — a depth-first dive
+  would spend the whole chunk budget on its first chain and never fork.
+  `treeTopUpForks` restores the fork count both ways (paired add/prune below
+  the reference; above it, pruning one leaf child of a two-child fork paired
+  with adding one child at a leaf joint), so forks stay flat at
+  `tree.forksRef`. **Collapse and growth never cut each other**: a chew
+  restarts from a clear leaf whenever
+  its next segment would take the regrow's joint with it (`treeIsAnc` guard),
+  and the regrow retargets (`treeRetargetRegrow`) to a joint clear of every chew
+  path. Note-off (`treeEndNote`, called for the bare note and for every `note/k`
+  voice) stops the chews, fades the accent **to black** over 1.5 s — the linewidth
+  fades to `globalLW` over the same window so neither jumps at the end — and spends the
+  leftover budget in ink, then `treeTopUpForks` restores the fork count to its
+  make-time reference (`tree.forksRef`) with the paired prune so alive stays at
+  target. `liveTreeFrame` advances chews / regrow / fades / the poly collapse on
   the frame clock and skips the dead-segment remap while voices hold segment
-  indices. `ii-poly`'s divergent sprout (`treePolySprout`) is note-driven too, on
-  its own cooldown. Slider maxima were raised "until it's too much" (speed 400,
+  indices. `ii-poly`'s divergent sprout (`treePolySprout`) is note-driven too: a
+  note-on sprouts (one mutation at a time), the note-off releases it via
+  `treePolyCollapse` (keeps one, collapses the rest with their subtrees), and the
+  ink refill stops AT the target so the kept branch cannot overshoot it.
+  Missed-note-off robustness: a note-on while a mutation is held collapses it before
+  sprouting, the `POLY_MAX_HOLD` (12 s) failsafe collapses a stranded mutation from
+  the frame clock, and leaving ii-poly releases it, so the shared tree never carries
+  colors into the next scene. Slider maxima were raised "until it's too much" (speed 400,
   retreat 10, multiplier 16, parallel 16, complexity 10).
-- **ii-poly · polysemanticity** — reuses the ii-int live tree and retreat, then on a
-  cooldown sprouts up to `polyN` (2-4) **divergent, differently-coloured branches on
-  the same branch simultaneously** (each a different seed/direction), holds them for a
-  short grow window, then keeps **one** and collapses the rest — removing each
+- **ii-poly · polysemanticity** — reuses the ii-int live tree, but the ii-int chew /
+  accent-regrow voices are ii-int's: in ii-poly a note-on triggers ONLY the mutation.
+  It sprouts up to `polyN` (2-4) **divergent, differently-coloured branches on
+  the same branch simultaneously** (each a different seed/direction); the mutation
+  holds for exactly as long as the note, and the note-off keeps **one** and
+  collapses the rest — removing each
   discarded branch's **entire subtree** (root + twigs) so nothing is left floating /
-  orphaned — with the selected collapse mode, before picking a new branch to repeat. Entering it from ii-int
+   orphaned — with the selected collapse mode, before picking a new branch to repeat.
+   The mutation is the only voice ii-poly has and it only touches sprouted branches:
+   collapse removes discarded sprouts' subtrees, never a primary (primary stats are
+   invariant across sprout / collapse cycles), so no training-tree branch is
+   destroyed here. Entering it from ii-int
   **preserves the current tree and camera** (no rebuild). `#treegrp` swaps the
   redundant ii-int controls for **palette** (all-black / spectrum / ice / ember),
   **dash** (solid + four dotted flavours) and **branches**; the colour/line style flow
@@ -308,11 +412,14 @@ contracted extent iv→v→vi.
   the speed up from 0 at the branch's current position (no start jump), decay
   eases it to the sustain speed while the note is held, and release eases the
   speed to 0 on note-off so the turn stops smoothly. Each branch is an
-  independent voice (max 3 poly), so several branches can turn at once and
-  note-off releases only the current voice. A stopped branch **holds** the angle it reached —
-  only regen resets — and every activation picks a new **random axis through the
-  root** (any direction in 3D; only the root point stays fixed) plus a new sense,
-  so successive performances never repeat the same swing. Each held branch keeps
+   independent voice (max 3 poly), so several branches can turn at once and
+   note-off releases only the current voice. A stopped branch **holds** the angle it reached —
+   only regen resets. An activation on an **unrotated** branch picks a new **random axis
+   through the root** (any direction in 3D; only the root point stays fixed) plus a new
+   sense, so successive first-time performances never repeat the same swing; an
+   activation on a branch that **holds an angle continues around its existing axis and
+   sense** — re-picking the axis per activation snapped the held orientation somewhere
+   else (the branch read as jumping back to its origin). Each held branch keeps
   its OWN angle / axis / sense and is rendered independently of which branch (if
   any) is active — note-off once un-rotated a held branch because the renderer
   read the *active* branch's angle — and a branch reads as on in the panel while
@@ -462,9 +569,8 @@ contracted extent iv→v→vi.
   holds with an optional *fade colors* button; **phase 1** folds the branches into
   the orthogonal grid one at a time (staggered, true 3D; each branch's start
   **anchored to its parent's current end**, so no branch ever floats; a *fold order*
-  select chooses root/leaves × next/random; the *fade colors* toggle is vestigial
-  now — poly colours only exist on the live tree, which the pre-lerp drops at
-  hand-off); **phase 2 · hinge** ramps the
+   select chooses root/leaves × next/random; the *fade colors* toggle fades the poly
+   colours out before the fold — they only exist on the live tree); **phase 2 · hinge** ramps the
   skewPrimary (pi 2) subtree's hinge skew (rotY .4 then rotX .24 about the origin —
   the primary's base) so the fold completes exactly onto iii — with **no dotted
   copy**: a ghost branch that pops in at the phase start and fades out by t=1 read
@@ -472,13 +578,45 @@ contracted extent iv→v→vi.
   settles the camera pose onto `CAM_III` as t→1 (bounded
   wobble mid-transition), so the final frame is literally the iii view — tree AND
   pose. The orbit **cam** group is visible and applies (`morphIII` routes through
-  `camRender` when on). **Every entry lands on iii**: arriving from a live-tree
-  track (ii-poly/ii-int) inherits the polysemanticity camera (`treeCam`) and first
-  **lerps the tree that is on screen into the canonical ii tree** (a pre-lerp from a
-  snapshot of the live view), then folds the same shared skeleton — the old
-  live-tree fold (`buildMorphFromLive`, an approximate landing) is gone. Because the
-  ii→iii arrival list (`staticPrims`) is iii's settled list (same geometry, same
-  `CAM_III` pose), journeying ii→iii → iii is a no-op lerp: `next` never jumps.
+   `camRender` when on). **Every entry lands on iii**: arriving from a live-tree
+   track (ii-poly/ii-int) there is no pre-lerp and no skeleton replacement:
+   `liveFoldSegs()` feeds `morphIII` the live tree itself — free embedding = its exact
+   current positions, aligned embedding = the same topology re-anchored from the root
+   with every segment on a pseudo-random positive axis (the spread rule `buildAlign`
+   uses; snapping to each segment's *dominant* axis stacks the correlated live
+   branches collinearly into a clump) with the roots pinned one per axis, and any
+   segment whose parent was chewed away mid-flight re-attached to the nearest
+   surviving ancestor — so the fold develops the tree as it stands (chew gaps,
+   mutations, regrown branches included) for any seed or upstream state. Because
+   the seed guarantee and the chew floors keep every primary a viable tree, the
+   folded tree always reaches alignment with three branches that are each a tree
+   in their own right — the phase-2 fallback of copying the smallest branch as the
+   dotted hinge version and cutting it off the root is not needed. Because the
+   ii→iii arrival list (`staticPrims`) is   iii's settled list (same geometry, same
+   `CAM_III` pose), journeying ii→iii → iii is a no-op lerp: `next` never jumps.
+   The settled view **stays the folded tree** — no reconcile crossfade
+   and no regen at completion (that loaded a second tree model and unloaded the folded
+   one); the canonical iii's dashed gap is applied to the folded tree instead
+   (`applyGapDash` dashes its largest primary subtree; it lands dashed, no pop, and the
+   next step finds its dotted branch), and the seq hand-off resets
+   `tParam`/`transPlaying` to 0. **The fold's final model is saved as the scene
+   end-state on every completion** (`snapSave('ii-iii')`, a re-fold overwrites it):
+   the aligned endpoints with the hinge skew baked into the **hinge subtree only** —
+   exactly as the t=1 frame applies it, so the saved model is the view ii→iii actually
+   settled on. `iiiFoldWorld()` re-derives each segment's primary from `par`, and
+   `treeIIIWorld()` returns the fold when one exists — the single choke point through
+   which iii, abl, slp, deployment and the static prints all continue from the tree
+   the fold produced; `regen` on ii-int/ii-poly/ii-iii deletes the stale fold. With
+   the camera button **off** the fold does not force
+  the scene's base pose on a hand-off: `camRender` already carries every settled scene
+  over via its eased effective pose (`camPoseCur`), and the morph scene was the only
+  bypass — its OFF path now starts from the view that was on screen at the cut
+  (`camPoseCur` for any source, or the inherited orbit orientation `treeCam` for a
+  live-tree entry), eases onto `CAM_III`, and at completion hands the landed pose back
+  to `camPoseCur` so the next scene opens on the landed view instead of easing back
+  from a stale base pose. The ON path keeps using `camRender` unchanged. The `t` scrubber is `.cconly`, not `.scctl`: a saved
+  per-scene `t` value dispatched as an input event hijacked fresh transitions and
+  landed the fold straight at the settled view.
 - **iv-col · model collapse** — the confabulated grid folds: `collapseAxis('z'|'y')`
   pushes the top layer of that axis one level down per press (cells at the axis max
   decrement by one; `collapseAxis('x')` folds all cells onto the bottom layer in a
@@ -512,10 +650,11 @@ contracted extent iv→v→vi.
   as the handoff to v. Entering from `iv-conf`/`iv-col` copies the colonised trees
   as the pieces; direct entry builds a synthetic pile. The transition always
   operates on the **live collapsed pile** (`cvPileFromVect`: colonised trees at
-  their current cell positions — collapsing before entering is respected); the
-  saved snapshot `iv-col-v` is written when `iv-col` is **left** and is only a
-  fallback for a direct entry with no live scene behind it — restoring it over a
-  live pile would blow the collapsed grid open again to an older layout. `regen`
+   their current cell positions — collapsing before entering is respected); the
+   saved snapshot `iv-col-v` is written when the thinning completes and again
+   as-is when `iv-col-v` is **left**, and is only a fallback for a direct entry
+   with no live scene behind it — restoring it over a
+   live pile would blow the collapsed grid open again to an older layout. `regen`
   sets `cvFresh` and builds a new pile. `ambientOn` excludes this and the v/vi
   scenes: ambient spin shreds engine figures. Controls: `#cvth` / `#cvdr` /
   `#cvcu` / `#cvedge` (`.scctl`, CC-learnable); effect rows hidden, camera on the

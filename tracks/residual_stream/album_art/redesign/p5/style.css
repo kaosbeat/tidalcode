@@ -7,6 +7,14 @@
   font-weight: 400;
   font-style: normal;
 }
+/* VT323 (SIL OFL 1.1, Peter Hull — amcchord/fonts-for-e-ink): the display face for
+   the scene titles; canvas needs an explicit fonts.load to use it */
+@font-face {
+  font-family: 'VT323';
+  src: url('fonts/VT323-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+}
 @font-face {
   font-family: 'Tamzen';
   src: url('fonts/Tamzen8x16b.ttf') format('truetype');

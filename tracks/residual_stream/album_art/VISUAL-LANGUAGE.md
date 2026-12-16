@@ -32,12 +32,14 @@ track, written in one common style. It is the *what* (the picture and how it mov
   **jitter** type jumps the view to a new random offset per axis on every note-on
   from a chosen trigger device (channel selectable; a separate controller device
   sends the CC-learnable ranges, including how much the zoom may change per jump)
-  while keeping the tree centered. Two **framing modes**: **wide** always fits the
-  whole object and slowly re-centres when part of it drifts out of view; **close**
-  fits the scene's subject (the sleeper, the highlighted grid copy, the
-  confabulated tree …) to half the screen and follows it — if a sudden move would
-  push it out of sight, the camera pulls back until it fits again. Both follow with
-  a smooth deceleration-then-acceleration, never a jerk.
+   while keeping the tree centered. Three **framing modes**: **wide** always fits the
+   whole object and slowly re-centres when part of it drifts out of view; **close**
+   fits the scene's subject (the sleeper, the highlighted grid copy, the
+   confabulated tree …) to half the screen and follows it — if a sudden move would
+   push it out of sight, the camera pulls back until it fits again; **wider** looks
+   at the centre from a distance — the whole figure small and centred, and the
+   camera itself neither moves nor shakes. All follow with a smooth
+   deceleration-then-acceleration, never a jerk.
 - **Randomness.** Everything is seeded (`mulberry32`); the same seed always rebuilds the
   same art. Regrowth and mutation reuse the *same morphology formula* as the original
   growth, so new branches read as the same bush / genus.
@@ -78,6 +80,17 @@ track, written in one common style. It is the *what* (the picture and how it mov
 - **No orphans, no depletion.** Branch removal is leaf-first (a segment dies only once
   it has no living children) and regrowth tops the tree back up to its target density, so
   the tree never collapses, floats or drains.
+- **Scene titles.** Every scene carries its story over the art: the movement title set in
+  VT323 (24 px bitmap-derived terminal face, OFL, bundled) at display size with
+  occasional glitch bursts (horizontal slices shoved sideways), the track title smaller on
+  the same face when a track is active, then the movement quote and the track's
+  provenance note in Tamzen — the quote rather big, the note small but legible — on a
+  ground-coloured plate with a hairline frame so they stay legible over the art
+  without a third palette colour, anchored bottom-left so fading the title out never
+  moves them. Two
+  global faders, title and subtext, fade each block independently (CC-learnable in every
+  scene, like linewidth); both ease in from zero on every scene change. Transitions carry
+  no title.
 ---
 
 ## the story (golden standard)
@@ -229,32 +242,52 @@ vocabulary to fail.
 ### ii · training — *emergence*
 - **graphic:** the free embedding of the shared ii/iii skeleton — three primaries whose
   branches point wherever they grew (jittered, free directions): organic, unaligned, no
-  grid; same topology and lengths as iii, only the directions differ.
+  grid; same topology and lengths as iii, only the directions differ. The three are
+  guaranteed **balanced**: at least three primaries sprout from the root and each is
+  deep enough and big enough to be a tree in its own right relative to the deepest one
+  (a seed that fails is resampled deterministically at acceptance) — that balance
+  carries over into every downstream scene, alignment included.
 - **animation:** gentle ambient drift; reads as 3D through the shared tree pose.
 
 ### ii-int · exhibiting intelligence
 - **graphic / animation:** a **live 3D tree** whose changes are **played on MIDI**,
   not on a timer. A note-on deletes a branch **at a leaf**: a chew voice eats
-  segments inward at the speed rate, and **holding the note** breaks it down
-  further; when the chew passes a fork, every downstream branch is gone at once
-  and joins the regrow budget — forks stay countable and regrow restores them. At
-  the same time, at another joint, a branch **regrows in a selectable accent
-  colour and linewidth**; on note-off the chew stops, the accent fades to the
-  tree's ink and the leftover budget regrows in ink, so the tree stays balanced
-  (measured: alive pinned at target, fork count flat). There is **no auto
-  trigger** for the tree.
+  segments inward at the speed rate and, **while the note is held**, keeps
+  breaking down further — passing a fork takes every downstream branch at once
+  into the regrow budget and counts the forks it lost so regrow can restore
+   them. The chew never goes past the root, never cuts the branch that is
+   regrowing (collapse and growth move apart when they would collide), and never
+   takes a branch below a tree in its own right: a deletion that would drop its
+   primary below the tree's balance floors ends the chew voice instead, so
+   destruction stops with the branch eaten down to a small tree, never to a stub.
+   At the
+  same time, at another joint, a branch **regrows in a selectable accent
+  colour and linewidth**, extending outward as a branching stem — after a few
+  extensions it retreats, forks a new branch and continues from there — with as
+  many forks as the collapse lost; on
+  note-off the chew stops, the accent **fades to black** — colour and linewidth fading
+  over the same window so neither jumps at the end — and the leftover
+  budget regrows in ink, so the tree stays balanced (measured: alive pinned at
+  target, fork count flat). There is **no auto trigger** for the tree.
 - **controls:** speed (chew rate), **retreat** (the depth floor: chews start at
   leaves this many levels up from the root), **multiplier** (regrow energy),
   **parallel** (how many branches break per trigger), complexity, collapse
   (shrink / explode / fold), grow (burst / push / sprout), **accent colour +
-  accent linewidth**; camera available. All CC-learnable.
+  accent linewidth** — an accent equal to the current ground renders in the pair's
+  ink, so branches are never invisible; camera available. All CC-learnable.
 
 ### ii-poly · polysemanticity
-- **graphic / animation:** the same live tree, plus a mutation — on a cooldown one branch
-  sprouts up to four **divergent, differently-coloured** branches simultaneously (different
-  seeds / directions), holds them, then keeps one and collapses the rest (whole subtree)
-  with the chosen collapse mode, before picking a new branch. Entering it preserves the
-  tree and camera from ii-int.
+- **graphic / animation:** the same live tree, plus a mutation — **played on MIDI**: a
+  note-on sprouts up to four **divergent, differently-coloured** branches simultaneously
+  on one branch (different seeds / directions) and holds them for exactly as long as the
+  note is held; the note-off keeps one and collapses the rest (whole subtree), before the
+  next note-on picks a new branch. A note-on while a mutation is still held collapses it
+  first, a very long hold self-releases after a generous failsafe window, and leaving the
+   scene releases it — a missed note-off can never strand the colored branches. The
+   mutation is the only voice ii-poly has, and it only ever touches the sprouted
+   branches: collapsing removes the discarded sprouts' subtrees, never a primary —
+   no branch of the training tree is destroyed here. Entering it
+   preserves the tree and camera from ii-int.
 - **controls:** palette (all-black / spectrum / ice / ember), dash flavour (solid + four
   dotted), branch count, **multiplier** (scales the retreat and the divergent sprout
   burst); camera available.
@@ -262,8 +295,14 @@ vocabulary to fail.
 ### ii → iii — *fold · hinge*
 - **source:** one skeleton, two embeddings — every entry folds the shared skeleton
   (each segment lerps from its free ii direction to its aligned axis direction, a pure
-  rotation of one topology); arriving from a live-tree track first morphs the
-  on-screen tree into the canonical ii tree, then folds the same skeleton.
+  rotation of one topology). Arriving from a live-tree track, the fold runs on the
+  on-screen tree itself: its exact current state (chew gaps, mutations, regrown
+  branches included) is the fold's source, each segment snapping onto the orthogonal
+  grid in place, spread the way the alignment tree spreads (never stacked
+  collinearly). The settled view stays that folded tree; the canonical iii's dashed
+  gap is dotted onto its largest primary branch, so the next step finds its dotted
+  branch. The fold's final tree is saved as the scene's end-state on every completion
+  and is what alignment — and everything downstream of it — continues from.
 - **phase 0 · hold:** same view / tree, with an optional *fade colors* toggle.
 - **phase 1 · fold:** branches fold into the orthogonal grid one at a time, in 3D; the
   gap primary dashes on exactly as its segments land, so t=0 matches ii.
@@ -273,15 +312,20 @@ vocabulary to fail.
   Camera visible.
 
 ### iii · alignment — *intervention*
-- **graphic:** the aligned embedding of the shared skeleton — the orthogonal 3D tree
-  rendered with a stronger perspective pose so its depth reads; one primary removed (a
-  dashed gap) and one skewed out of line (hinged about its base).
+- **graphic:** the tree the fold produced — when the story arrives through ii→iii,
+  alignment continues that folded tree exactly (chew gaps, mutations and regrown
+  branches included), saved as the scene's end-state; otherwise the aligned embedding
+  of the shared skeleton. Either way the orthogonal 3D tree is rendered with a stronger
+  perspective pose so its depth reads; one primary removed (a dashed gap) and one
+  skewed out of line (hinged about its base).
 - **animation:** settled; ambient only.
 - **branch rotation:** each of the three primaries can be turned about the root — the
-  root stays fixed and the whole branch swings; every start picks a new random axis
-  through the root (any direction in 3D) and a new sense, so no two performances repeat.
-  Panel buttons pick and toggle the branch (with a speed slider); a stopped branch
-  **holds** its angle and keeps rendering at it (clicking it resumes from there;
+  root stays fixed and the whole branch swings; a branch starting **unrotated** picks a
+  new random axis through the root (any direction in 3D) and a new sense, so no two
+  first-time performances repeat. A branch that **holds an angle continues around its
+  existing axis and sense** — re-triggering never snaps the held orientation somewhere
+  else. Panel buttons pick and toggle the branch (with a speed slider); a stopped
+  branch **holds** its angle and keeps rendering at it (clicking it resumes from there;
   only regen resets). The turn follows a per-branch ADSR envelope (attack / decay /
   sustain / release sliders): the speed ramps up from zero at the branch's current
   position, eases to the sustain speed while the note is held, and eases to zero on
@@ -389,8 +433,10 @@ vocabulary to fail.
   break, so the gone share is the fraction of **all** geometry (with no trigger
   device connected the thinning trickles slowly on its own). A body of one
   segment detaches whole, so the share can reach 100 %. When the configured share
-  has broken and gone (default 80 %, CC-learnable slider) the transition moves on;
-  phase 0 has no time failsafe — it waits for the triggers.
+  has broken and gone (default 80 %, CC-learnable slider) the transition moves on —
+  and **triggers after that delete nothing**: the thinning stops at the threshold,
+  phase 1 and the handoff are reorganisation, not further destruction. Phase 0 has
+  no time failsafe — it waits for the triggers.
 - **phase 1 · reorganise:** every remaining piece reorganises into a cube whose
   volume is about twice an average piece's, so the pieces pack into a mass that
   still reads as a cube: the eight biggest take the eight corners, the rest sit on
@@ -403,16 +449,21 @@ vocabulary to fail.
   *v · termination*.
 - **the collapsed state:** the transition operates on the pile exactly as the
   collapse scene left it — colonised (mutated) trees at their current cell
-  positions, collapsed or not. The collapse scene's end stage is snapshotted
-  (`iv-col-v`) when it is left, and that saved stage is only a fallback for a
-  direct entry with no live collapse behind it; regen builds a fresh pile.
+  positions, collapsed or not. The transition's end state is snapshotted
+  (`iv-col-v`) the moment the cube settles and again as-is when `iv-col-v` is
+  left; that saved stage is the clay *v · termination* continues from, and the
+  fallback for a direct entry with no live collapse behind it; regen builds a
+  fresh pile.
 - **controls:** gone share, drift speed, cube factor and edge share (all
   CC-learnable); camera available; entered as a direct copy of the collapsed pile
   (a stateful engine scene, never a journey morph).
 
 ### v · termination — *the moment it stops mattering*
-- **graphic:** the settled aligned tree persists as residual structure (faint); the
-  scene's modes are what happens on top of it.
+- **graphic:** termination continues the **copy of iv-col-v's end state** — the
+  reorganised cube pieces the thinning left behind, placed intact as the residual
+  structure (faint); what persists is what survived, not a rebuilt tree. The
+  scene's modes are what happens on top of that copy, and the scene's state
+  (running cascades, marks, captured knots) carries over into every track as-is.
 - **tracks:** *neuronal avalanche* (the movement base) — cascades propagate over the
   tree's connectivity in scale-free bursts: branch truncation makes the sizes vary
   with no characteristic size; a note-on fires one. *synaptic tagging* — faint marks
