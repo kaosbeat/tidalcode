@@ -1191,6 +1191,26 @@ const hatchCtl = { speed: 30, attack: 0.5, decay: 0.5, sustain: 0.6, release: 0.
 const hatchRot = { voices: [], notes: {}, dir: 1 };
 let hatchAng = null; // accumulated per-element rotation (rad), rebuilt with the field
 
+// maximum entropy: a note-on sends a noise flow through the field — a perlin-like
+// displacement travelling in x and y (and a hair in z, read as a slight diagonal
+// parallax), so the uniform hatch keeps churning after the note
+let entFlow = null;
+function entFlowSegs(list, nowMs) {
+  if (!entFlow) return list;
+  const t = (nowMs - entFlow.t0) / 1000;
+  const amp = Math.min(1, t / 0.6) * entFlow.amp; // ramp in, then keep flowing
+  const out = [];
+  list.forEach((s) => {
+    const mx = (s.a[0] + s.b[0]) / 2, my = (s.a[1] + s.b[1]) / 2;
+    const nx = noise1(mx * 0.01, t * 2 + my * 0.013);
+    const ny = noise1(my * 0.01, t * 2 + mx * 0.012 + 50);
+    const nz = noise1((mx + my) * 0.008, t * 1.4 + 90) * 0.25; // a hair in z
+    const ox = nx * amp + nz * amp * 0.4, oy = ny * amp + nz * amp * 0.4;
+    out.push({ ...s, a: [s.a[0] + ox, s.a[1] + oy], b: [s.b[0] + ox, s.b[1] + oy] });
+  });
+  return out;
+}
+
 function hatchReset() {
   hatchRot.voices = [];
   hatchRot.notes = {};
@@ -3959,7 +3979,7 @@ function ambientOn() {
   if (movement === 'ii-int' || movement === 'ii-poly') return false;
   // the v / vi engine scenes own their motion (cascades, soup, ignition, …):
   // ambient drift on top of them shreds the figure
-  const VV = ['v', 'v-tag', 'v-av', 'v-eng', 'vi', 'vi-soup', 'vi-ckpt', 'vi-ign', 'vi-ent', 'vi-apo', 'vi-omega', 'vi-rep'];
+  const VV = ['v', 'v-tag', 'v-av', 'v-eng', 'vi', 'vi-soup', 'vi-ckpt', 'vi-ign', 'vi-apo', 'vi-omega', 'vi-rep'];
   if (VV.includes(movement)) return false;
   return !MOVEMENTS[movement].morph && !seqActive;
 }
@@ -3976,7 +3996,7 @@ function syncTransUI() {
   const VKEYS = ['v', 'v-tag', 'v-av', 'v-eng'];
   const VIKEYS = ['vi', 'vi-soup', 'vi-ckpt', 'vi-ign', 'vi-ent', 'vi-apo', 'vi-omega', 'vi-rep'];
   const gridScene = movement === 'iii-iv' || movement === 'iv' || movement === 'iv-conf' || movement === 'iv-col' || movement === 'iv-col-v'
-    || VKEYS.includes(movement) || VIKEYS.includes(movement);
+    || VKEYS.includes(movement) || (VIKEYS.includes(movement) && movement !== 'vi-ent');
   if (fx) fx.style.display = (morph || tree || gridScene) ? 'none' : 'flex';
   // the play / t row is shared by BOTH transitions (i→ii and ii→iii): one layout
   // for every morph, the phase groups below it differ per transition
@@ -4256,6 +4276,12 @@ function onMidi(e) {
     if (hi !== 0x90 || vel === 0) return;
     if (!ep || ep.mode !== 'soup') epInit('soup');
     ep.t0 = performance.now();
+    return;
+  }
+  if (movement === 'vi-ent') {
+    if (hi !== 0x90 || vel === 0) return;
+    // a note-on sends the noise flow through the field (x, y, a hair of z)
+    entFlow = { t0: performance.now(), amp: 16 };
     return;
   }
   // model collapse: the triggers keep changing a RANDOM node (in the pile they
@@ -6256,6 +6282,8 @@ function drawScene() {
   // per-element angle before the ambient pass draws them (held angles keep turning
   // the field after the last note, so the pass runs whenever any voice is live)
   if (HATCH_KEYS.has(movement) && Array.isArray(list) && hatchRot.voices.length) hatchRotStep(list, nowS, dt);
+  // maximum entropy: a note-on's noise flow keeps churning the uniform hatch
+  if (movement === 'vi-ent' && Array.isArray(list)) list = entFlowSegs(list, performance.now());
   // the camera re-projects the whole view around the focus when enabled; iii passes
   // its canonical (unrotated) framing as the fit envelope's release target
   if (camActiveNow() && Array.isArray(list)) list = camRender(currentWorldSegs(list), movement === 'iii' ? canonIII : null);
