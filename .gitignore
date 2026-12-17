@@ -17,3 +17,4 @@ playwright.config.ts
 .github/workflows/playwright.yml
 e2e/example.spec.ts
 projects/mutation26/viz/*.mjs
+tracks/residual_stream/album_art/redesign/p5/*.mjs
