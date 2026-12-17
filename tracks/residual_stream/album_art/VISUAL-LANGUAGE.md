@@ -516,8 +516,10 @@ vocabulary to fail.
   checkpoint* — an archive grid of frozen miniatures, static, holding its state
   perfectly; a note-on blinks one of them, once. *global ignition* — every segment
   flickers on its own local phase until a note-on broadcasts it: after that one global
-  phase, nothing is local again. *maximum entropy* — a uniform hatch with no preference
-  left to have. *apophasis* — the figure negated stroke by stroke (note-ons negate a
+   phase, nothing is local again. *maximum entropy* — a uniform hatch with no preference
+   left to have; it keeps the stage-i field modifiers (motion / ink / tint / length), and
+   a note-on sends a noise flow — in x and y, and a hair in z — churning through the field.
+   *apophasis* — the figure negated stroke by stroke (note-ons negate a
   batch early) until only the hypothesis motif at the root remains. *omega point* —
   streams spiral into one pole without coercing them; arrived complexity accumulates
   as a dense knot. *expect experiment (reprise)* — the pristine hatch again: the loop

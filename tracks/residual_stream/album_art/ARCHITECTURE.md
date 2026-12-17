@@ -752,7 +752,9 @@ contracted extent iv→v→vi.
   base; overlapping copies blend over ~20 s, `#vig` copies slider = `vi.copies`, a
   note-on re-spreads), orphaned checkpoint (static archive grid of frozen miniatures;
   note-on blinks one), global ignition (local per-segment flicker until a note-on
-  switches to one global phase for good), maximum entropy (uniform hatch), apophasis
+  switches to one global phase for good), maximum entropy (uniform hatch carrying the
+  stage-i field modifiers; a note-on sends a noise flow — x, y and a hair of z — through
+  it), apophasis
   (stroke-by-stroke negation in random order leaving the hypothesis motif), omega point
   (streams spiralling into a pole knot; note-on bursts). The generic effect rows are
   hidden in both movements and the camera applies (`build3` world segs; the flat hatch
